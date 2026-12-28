@@ -1,17 +1,27 @@
 package com.zenkit.files.ui.components
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -20,17 +30,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,11 +57,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -71,7 +90,6 @@ import com.zenkit.files.domain.FileTimeFormat
 import com.zenkit.files.domain.HomeCategory
 import com.zenkit.files.domain.NameError
 import com.zenkit.files.domain.PathUtils
-import com.zenkit.files.domain.SizeInfo
 import com.zenkit.files.domain.SortField
 import com.zenkit.files.domain.SortOrder
 import com.zenkit.files.domain.SortSpec
@@ -80,11 +98,11 @@ import com.zenkit.files.ui.NameIssue
 import com.zenkit.files.ui.OpKind
 import com.zenkit.files.ui.OperationUiState
 import com.zenkit.files.ui.Overlay
-import com.zenkit.files.ui.theme.FilesPalette
 import com.zenkit.files.ui.theme.FilesShapes
 import com.zenkit.files.ui.theme.LocalFilesPalette
 import com.zenkit.files.ui.theme.kindTone
 import java.time.ZoneId
+import kotlin.math.roundToInt
 
 // ---------- 文案映射 ----------
 
@@ -180,14 +198,17 @@ fun HeaderIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     tint: Color = LocalFilesPalette.current.text,
-    background: Color = LocalFilesPalette.current.surface,
+    background: Color = LocalFilesPalette.current.surfaceHigh,
 ) {
+    val palette = LocalFilesPalette.current
+    val bordered = background != Color.Transparent
     Box(
         modifier = modifier
             .size(40.dp)
             .clip(CircleShape)
             .background(background)
-            .clickable(onClick = onClick)
+            .then(if (bordered) Modifier.border(1.dp, palette.hairline, CircleShape) else Modifier)
+            .pressClickable(role = Role.Button, pressedScale = 0.88f, onClick = onClick)
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
@@ -213,7 +234,12 @@ fun KindBadge(
         modifier = modifier
             .size(size)
             .clip(FilesShapes.Badge)
-            .background(tone.background),
+            .background(
+                Brush.linearGradient(
+                    listOf(tone.background, lerp(tone.background, tone.foreground, 0.14f)),
+                ),
+            )
+            .border(1.dp, tone.foreground.copy(alpha = 0.10f), FilesShapes.Badge),
         contentAlignment = Alignment.Center,
     ) {
         FilesIcon(
@@ -236,7 +262,7 @@ fun FilesLoading(modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         CircularProgressIndicator(
-            modifier = Modifier.size(28.dp),
+            modifier = Modifier.size(30.dp),
             color = palette.accent,
             strokeWidth = 3.dp,
         )
@@ -254,35 +280,47 @@ fun EmptyState(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 32.dp, vertical = 40.dp),
+            .padding(horizontal = 32.dp, vertical = 44.dp)
+            .staggeredEntrance(0),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Box(
             modifier = Modifier
-                .size(68.dp)
-                .background(palette.accentSoft, CircleShape),
+                .size(116.dp)
+                .background(palette.accentSoft.copy(alpha = 0.42f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            FilesIcon(
-                kind = icon,
-                contentDescription = null,
-                modifier = Modifier.size(30.dp),
-                tint = palette.onAccentSoft,
-                strokeWidth = 1.8.dp,
-            )
+            Box(
+                modifier = Modifier
+                    .size(82.dp)
+                    .background(
+                        Brush.linearGradient(listOf(palette.accentSoft, palette.accentSoftEnd)),
+                        CircleShape,
+                    )
+                    .border(1.dp, palette.onAccentSoft.copy(alpha = 0.10f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                FilesIcon(
+                    kind = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(34.dp),
+                    tint = palette.onAccentSoft,
+                    strokeWidth = 1.8.dp,
+                )
+            }
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(20.dp))
         Text(
             text = title,
-            style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium,
             color = palette.text,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(6.dp))
         Text(
             text = description,
-            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium,
             color = palette.muted,
             textAlign = TextAlign.Center,
         )
@@ -291,7 +329,6 @@ fun EmptyState(
 
 // ---------- 文件行 ----------
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FileRow(
     entry: FileEntry,
@@ -304,50 +341,75 @@ fun FileRow(
 ) {
     val palette = LocalFilesPalette.current
     val kind = entry.kind()
-    val background = if (selected) palette.accentSoft else Color.Transparent
+    val container by animateColorAsState(
+        targetValue = if (selected) palette.accentSoft else palette.surface,
+        animationSpec = tween(durationMillis = 180),
+        label = "rowContainer",
+    )
+    val outline by animateColorAsState(
+        targetValue = if (selected) palette.accent.copy(alpha = 0.55f) else palette.hairline,
+        animationSpec = tween(durationMillis = 180),
+        label = "rowOutline",
+    )
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp)
-            .clip(FilesShapes.Control)
-            .background(background)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+            .clip(FilesShapes.Row)
+            .background(container)
+            .border(1.dp, outline, FilesShapes.Row)
+            .pressCombinedClickable(tapHaptic = selecting, onClick = onClick, onLongClick = onLongClick)
+            .padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (selecting) {
-            SelectionMark(selected = selected)
-            Spacer(Modifier.width(10.dp))
+        AnimatedVisibility(
+            visible = selecting,
+            enter = fadeIn(tween(180)) + expandHorizontally(tween(220)),
+            exit = fadeOut(tween(120)) + shrinkHorizontally(tween(200)),
+        ) {
+            Box(modifier = Modifier.padding(end = 10.dp), contentAlignment = Alignment.Center) {
+                SelectionMark(selected = selected)
+            }
         }
-        KindBadge(kind = kind)
+        KindBadge(kind = kind, size = 46.dp)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = entry.name,
-                style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.titleSmall,
                 color = palette.text,
-                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(3.dp))
             Text(
                 text = subtitleOverride ?: defaultSubtitle(entry),
-                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall,
                 color = palette.muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (!selecting && entry.isDirectory) {
-            Spacer(Modifier.width(4.dp))
-            FilesIcon(
-                kind = FilesIconKind.ChevronRight,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = palette.muted.copy(alpha = 0.6f),
-                strokeWidth = 2.dp,
-            )
+        AnimatedVisibility(
+            visible = !selecting && entry.isDirectory,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(120)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(start = 6.dp)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(palette.surfaceAlt),
+                contentAlignment = Alignment.Center,
+            ) {
+                FilesIcon(
+                    kind = FilesIconKind.ChevronRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = palette.muted,
+                    strokeWidth = 2.2.dp,
+                )
+            }
         }
     }
 }
@@ -367,29 +429,48 @@ private fun defaultSubtitle(entry: FileEntry): String {
 fun SelectionMark(selected: Boolean, modifier: Modifier = Modifier) {
     val palette = LocalFilesPalette.current
     val description = stringResource(if (selected) R.string.cd_selected else R.string.cd_unselected)
+    val fill by animateColorAsState(
+        targetValue = if (selected) palette.accent else Color.Transparent,
+        animationSpec = tween(durationMillis = 160),
+        label = "markFill",
+    )
+    val outline by animateColorAsState(
+        targetValue = if (selected) Color.Transparent else palette.muted.copy(alpha = 0.75f),
+        animationSpec = tween(durationMillis = 160),
+        label = "markOutline",
+    )
+    val checkScale by animateFloatAsState(
+        targetValue = if (selected) 1f else 0.3f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "markCheck",
+    )
+    val checkAlpha by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = tween(durationMillis = 120),
+        label = "markCheckAlpha",
+    )
     Box(
         modifier = modifier
             .size(22.dp)
             .clip(CircleShape)
-            .then(
-                if (selected) {
-                    Modifier.background(palette.accent)
-                } else {
-                    Modifier.border(1.8.dp, palette.muted.copy(alpha = 0.7f), CircleShape)
-                },
-            )
+            .background(fill)
+            .border(1.8.dp, outline, CircleShape)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        if (selected) {
-            FilesIcon(
-                kind = FilesIconKind.Check,
-                contentDescription = null,
-                modifier = Modifier.size(13.dp),
-                tint = palette.onAccent,
-                strokeWidth = 2.4.dp,
-            )
-        }
+        FilesIcon(
+            kind = FilesIconKind.Check,
+            contentDescription = null,
+            modifier = Modifier
+                .size(13.dp)
+                .graphicsLayer {
+                    alpha = checkAlpha
+                    scaleX = checkScale
+                    scaleY = checkScale
+                },
+            tint = palette.onAccent,
+            strokeWidth = 2.4.dp,
+        )
     }
 }
 
@@ -400,24 +481,80 @@ fun StorageBar(
     stats: StorageStats,
     modifier: Modifier = Modifier,
     height: Dp = 8.dp,
+    trackColor: Color = LocalFilesPalette.current.track,
 ) {
     val palette = LocalFilesPalette.current
     val description = stringResource(R.string.cd_storage_usage)
+    val ratio = stats.usedRatio.coerceIn(0f, 1f)
+    val animated by animateFloatAsState(
+        targetValue = ratio,
+        animationSpec = tween(durationMillis = 800),
+        label = "storageRatio",
+    )
+    val hot = ratio > 0.9f
+    val start = if (hot) palette.danger else palette.accent
+    val end = if (hot) palette.danger.copy(alpha = 0.72f) else palette.accentDeep
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
             .clip(FilesShapes.Pill)
-            .background(palette.hairline)
+            .background(trackColor)
             .semantics { contentDescription = description },
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(stats.usedRatio.coerceIn(0f, 1f))
-                .height(height)
+                .fillMaxWidth(animated)
+                .fillMaxHeight()
                 .clip(FilesShapes.Pill)
-                .background(if (stats.usedRatio > 0.9f) palette.danger else palette.accent),
+                .background(Brush.horizontalGradient(listOf(start, end))),
         )
+    }
+}
+
+// ---------- 通用条：列表汇总 + 排序入口 ----------
+
+@Composable
+fun ListMetaBar(
+    text: String,
+    sort: SortSpec,
+    onSortClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    note: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val palette = LocalFilesPalette.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 6.dp, end = 2.dp, top = 4.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                color = palette.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (note != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        if (trailing != null) {
+            trailing()
+        } else {
+            SortChip(spec = sort, onClick = onSortClick)
+        }
     }
 }
 
@@ -442,7 +579,7 @@ fun NameInputDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(text = title, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+            Text(text = title, style = MaterialTheme.typography.titleMedium)
         },
         text = {
             Column {
@@ -455,7 +592,7 @@ fun NameInputDialog(
                     singleLine = true,
                     placeholder = { Text(stringResource(R.string.dialog_name_hint), color = palette.muted) },
                     isError = errorText != null,
-                    shape = FilesShapes.Control,
+                    shape = FilesShapes.Inner,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { onConfirm(text) }),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -474,7 +611,7 @@ fun NameInputDialog(
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = errorText,
-                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall,
                         color = palette.danger,
                     )
                 }
@@ -519,16 +656,37 @@ fun DeleteConfirmDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(text = stringResource(R.string.dialog_delete_title), style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(palette.dangerSoft),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FilesIcon(
+                        kind = FilesIconKind.Trash,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = palette.danger,
+                        strokeWidth = 2.dp,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = stringResource(R.string.dialog_delete_title),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
         },
         text = {
             Column {
-                Text(text = message, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+                Text(text = message, style = MaterialTheme.typography.bodyMedium)
                 if (hasFolder) {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                     Text(
                         text = stringResource(R.string.dialog_delete_folder_note),
-                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall,
                         color = palette.muted,
                     )
                 }
@@ -582,11 +740,11 @@ fun DetailsDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                KindBadge(kind = kind, size = 34.dp)
+                KindBadge(kind = kind, size = 36.dp)
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = stringResource(R.string.dialog_details_title),
-                    style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium,
                 )
             }
         },
@@ -624,19 +782,28 @@ fun DetailsDialog(
 @Composable
 private fun DetailRow(label: String, value: String, monospace: Boolean = false) {
     val palette = LocalFilesPalette.current
-    Column(modifier = Modifier.padding(vertical = 6.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .clip(FilesShapes.Inner)
+            .background(palette.surfaceAlt)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+    ) {
         Text(
             text = label,
-            style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall,
             color = palette.muted,
         )
         Spacer(Modifier.height(2.dp))
         Text(
             text = value,
-            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium,
             color = palette.text,
+            fontWeight = FontWeight.Medium,
             fontFamily = if (monospace) FontFamily.Monospace else null,
             fontSize = if (monospace) 12.sp else 14.sp,
+            lineHeight = if (monospace) 17.sp else 20.sp,
         )
     }
 }
@@ -653,34 +820,59 @@ fun OperationDialog(
             if (op.pasteMode == ClipboardMode.CUT) R.string.op_paste_cut else R.string.op_paste_copy,
         )
     }
+    val fraction = op.fraction.coerceIn(0f, 1f)
+    val animatedFraction by animateFloatAsState(
+        targetValue = fraction,
+        animationSpec = tween(durationMillis = 200),
+        label = "opFraction",
+    )
     AlertDialog(
         onDismissRequest = { },
         title = {
-            Text(text = title, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "${(fraction * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.accent,
+                )
+            }
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                LinearProgressIndicator(
-                    progress = { op.fraction.coerceIn(0f, 1f) },
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(FilesShapes.Pill),
-                    color = palette.accent,
-                    trackColor = palette.hairline,
-                    strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
-                )
-                Spacer(Modifier.height(12.dp))
+                        .height(8.dp)
+                        .clip(FilesShapes.Pill)
+                        .background(palette.track),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(animatedFraction)
+                            .fillMaxHeight()
+                            .clip(FilesShapes.Pill)
+                            .background(Brush.horizontalGradient(listOf(palette.accent, palette.accentDeep))),
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = stringResource(R.string.op_progress_items, op.itemIndex, op.itemCount),
-                        style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelLarge,
                         color = palette.text,
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = op.itemName,
-                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall,
                         color = palette.muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -695,7 +887,7 @@ fun OperationDialog(
                             FileSizeFormat.format(op.bytesCopied),
                             FileSizeFormat.format(op.totalBytes),
                         ),
-                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall,
                         color = palette.muted,
                     )
                 }
@@ -732,59 +924,68 @@ fun ClipboardBar(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = FilesShapes.Card,
-        color = palette.surface,
+        color = palette.surfaceHigh,
         contentColor = palette.text,
-        shadowElevation = 6.dp,
+        shadowElevation = 12.dp,
         border = BorderStroke(1.dp, palette.hairline),
     ) {
         Row(
-            modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FilesIcon(
-                kind = if (clipboard.mode == ClipboardMode.COPY) FilesIconKind.Copy else FilesIconKind.Cut,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = palette.onAccentSoft,
-                strokeWidth = 1.9.dp,
-            )
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(palette.accentSoft),
+                contentAlignment = Alignment.Center,
+            ) {
+                FilesIcon(
+                    kind = if (clipboard.mode == ClipboardMode.COPY) FilesIconKind.Copy else FilesIconKind.Cut,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = palette.onAccentSoft,
+                    strokeWidth = 1.9.dp,
+                )
+            }
             Spacer(Modifier.width(10.dp))
             Text(
                 text = stringResource(
                     if (clipboard.mode == ClipboardMode.COPY) R.string.clipboard_copy_bar else R.string.clipboard_cut_bar,
                     clipboard.paths.size,
                 ),
-                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall,
                 color = palette.body,
                 modifier = Modifier.weight(1f),
             )
             if (canPaste) {
                 Spacer(Modifier.width(8.dp))
-                Surface(
-                    shape = FilesShapes.Pill,
-                    color = palette.accent,
-                    contentColor = palette.onAccent,
+                Box(
                     modifier = Modifier
                         .clip(FilesShapes.Pill)
-                        .clickable(onClick = onPaste),
+                        .background(Brush.horizontalGradient(listOf(palette.accent, palette.accentDeep)))
+                        .pressClickable(role = Role.Button, pressedScale = 0.93f, onClick = onPaste)
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = stringResource(
                             if (clipboard.mode == ClipboardMode.COPY) R.string.clipboard_paste_here else R.string.clipboard_paste_here_cut,
                         ),
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.onAccent,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
                     )
                 }
             } else {
                 Text(
                     text = stringResource(R.string.clipboard_target_tip),
-                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall,
                     color = palette.muted,
                 )
             }
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(2.dp))
             HeaderIconButton(
                 icon = FilesIconKind.Close,
                 contentDescription = stringResource(R.string.clipboard_clear),
@@ -798,7 +999,6 @@ fun ClipboardBar(
 
 @Composable
 fun SelectionBar(
-    count: Int,
     single: Boolean,
     onCopy: () -> Unit,
     onCut: () -> Unit,
@@ -811,31 +1011,25 @@ fun SelectionBar(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = FilesShapes.Card,
-        color = palette.surface,
+        color = palette.surfaceHigh,
         contentColor = palette.text,
-        shadowElevation = 8.dp,
+        shadowElevation = 12.dp,
         border = BorderStroke(1.dp, palette.hairline),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-            Text(
-                text = stringResource(R.string.selection_count, count),
-                style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
-                color = palette.muted,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SelectionAction(R.string.selection_copy, FilesIconKind.Copy, palette.text, onCopy)
-                SelectionAction(R.string.selection_cut, FilesIconKind.Cut, palette.text, onCut)
-                if (single) {
-                    SelectionAction(R.string.selection_rename, FilesIconKind.Edit, palette.text, onRename)
-                    SelectionAction(R.string.selection_details, FilesIconKind.Info, palette.text, onDetails)
-                }
-                SelectionAction(R.string.selection_delete, FilesIconKind.Trash, palette.danger, onDelete)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SelectionAction(R.string.selection_copy, FilesIconKind.Copy, palette.text, palette.surfaceAlt, onCopy)
+            SelectionAction(R.string.selection_cut, FilesIconKind.Cut, palette.text, palette.surfaceAlt, onCut)
+            if (single) {
+                SelectionAction(R.string.selection_rename, FilesIconKind.Edit, palette.text, palette.surfaceAlt, onRename)
+                SelectionAction(R.string.selection_details, FilesIconKind.Info, palette.text, palette.surfaceAlt, onDetails)
             }
+            SelectionAction(R.string.selection_delete, FilesIconKind.Trash, palette.danger, palette.dangerSoft, onDelete)
         }
     }
 }
@@ -845,27 +1039,37 @@ private fun SelectionAction(
     labelRes: Int,
     icon: FilesIconKind,
     tint: Color,
+    background: Color,
     onClick: () -> Unit,
 ) {
+    val palette = LocalFilesPalette.current
     Column(
         modifier = Modifier
             .clip(FilesShapes.Control)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .pressClickable(pressedScale = 0.9f, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        FilesIcon(
-            kind = icon,
-            contentDescription = null,
-            modifier = Modifier.size(21.dp),
-            tint = tint,
-            strokeWidth = 1.9.dp,
-        )
-        Spacer(Modifier.height(3.dp))
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(background),
+            contentAlignment = Alignment.Center,
+        ) {
+            FilesIcon(
+                kind = icon,
+                contentDescription = null,
+                modifier = Modifier.size(21.dp),
+                tint = tint,
+                strokeWidth = 1.9.dp,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
         Text(
             text = stringResource(labelRes),
-            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-            color = tint,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (tint == palette.danger) palette.danger else palette.body,
             maxLines = 1,
         )
     }
@@ -885,58 +1089,92 @@ fun SortSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = FilesShapes.Sheet,
         containerColor = palette.surface,
         contentColor = palette.text,
+        scrimColor = palette.scrim.copy(alpha = 0.55f),
         dragHandle = null,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(top = 20.dp, bottom = 26.dp),
+                .padding(top = 10.dp, bottom = 28.dp),
         ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(38.dp)
+                    .height(4.dp)
+                    .clip(FilesShapes.Pill)
+                    .background(palette.muted.copy(alpha = 0.35f)),
+            )
+            Spacer(Modifier.height(18.dp))
             Text(
                 text = stringResource(R.string.sort_title),
-                style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium,
                 color = palette.text,
             )
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.sort_field_label),
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.muted,
+                modifier = Modifier.padding(start = 4.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 SortPill(
                     label = stringResource(R.string.sort_by_name),
                     selected = current.field == SortField.NAME,
                     onClick = { onSelect(current.copy(field = SortField.NAME)) },
+                    modifier = Modifier.weight(1f),
                 )
                 SortPill(
                     label = stringResource(R.string.sort_by_size),
                     selected = current.field == SortField.SIZE,
                     onClick = { onSelect(current.copy(field = SortField.SIZE)) },
+                    modifier = Modifier.weight(1f),
                 )
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SortPill(
                     label = stringResource(R.string.sort_by_time),
                     selected = current.field == SortField.TIME,
                     onClick = { onSelect(current.copy(field = SortField.TIME)) },
+                    modifier = Modifier.weight(1f),
                 )
                 SortPill(
                     label = stringResource(R.string.sort_by_type),
                     selected = current.field == SortField.TYPE,
                     onClick = { onSelect(current.copy(field = SortField.TYPE)) },
+                    modifier = Modifier.weight(1f),
                 )
             }
             Spacer(Modifier.height(18.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = stringResource(R.string.sort_order_label),
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.muted,
+                modifier = Modifier.padding(start = 4.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 SortPill(
                     label = stringResource(R.string.sort_asc),
                     selected = current.order == SortOrder.ASC,
                     onClick = { onSelect(current.copy(order = SortOrder.ASC)) },
+                    modifier = Modifier.weight(1f),
                 )
                 SortPill(
                     label = stringResource(R.string.sort_desc),
                     selected = current.order == SortOrder.DESC,
                     onClick = { onSelect(current.copy(order = SortOrder.DESC)) },
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
@@ -948,23 +1186,33 @@ private fun SortPill(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalFilesPalette.current
-    Surface(
-        modifier = Modifier
+    val background by animateColorAsState(
+        targetValue = if (selected) palette.accent else palette.surfaceAlt,
+        animationSpec = tween(durationMillis = 180),
+        label = "sortPillBg",
+    )
+    val foreground by animateColorAsState(
+        targetValue = if (selected) palette.onAccent else palette.body,
+        animationSpec = tween(durationMillis = 180),
+        label = "sortPillFg",
+    )
+    Box(
+        modifier = modifier
+            .heightIn(min = 40.dp)
             .clip(FilesShapes.Pill)
-            .clickable(onClick = onClick),
-        shape = FilesShapes.Pill,
-        color = if (selected) palette.accent else palette.surfaceAlt,
-        contentColor = if (selected) palette.onAccent else palette.body,
+            .background(background)
+            .pressClickable(role = Role.RadioButton, pressedScale = 0.95f, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            modifier = Modifier
-                .heightIn(min = 38.dp)
-                .padding(horizontal = 16.dp, vertical = 9.dp),
-            style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            style = MaterialTheme.typography.labelLarge,
+            color = foreground,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
         )
     }
@@ -1005,26 +1253,62 @@ fun AccentPillButton(
     enabled: Boolean = true,
 ) {
     val palette = LocalFilesPalette.current
-    Surface(
+    val shape = FilesShapes.Pill
+    val brush = if (enabled) {
+        Brush.horizontalGradient(listOf(palette.accent, palette.accentDeep))
+    } else {
+        Brush.horizontalGradient(listOf(palette.muted.copy(alpha = 0.45f), palette.muted.copy(alpha = 0.45f)))
+    }
+    Box(
         modifier = modifier
-            .clip(FilesShapes.Pill)
-            .clickable(enabled = enabled, onClick = onClick),
-        shape = FilesShapes.Pill,
-        color = if (enabled) palette.accent else palette.muted.copy(alpha = 0.4f),
-        contentColor = palette.onAccent,
-    ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = text,
-                style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                textAlign = TextAlign.Center,
+            .heightIn(min = 52.dp)
+            .shadow(
+                elevation = if (enabled) 10.dp else 0.dp,
+                shape = shape,
+                ambientColor = palette.accent.copy(alpha = 0.35f),
+                spotColor = palette.accent.copy(alpha = 0.45f),
             )
-        }
+            .clip(shape)
+            .background(brush)
+            .pressClickable(enabled = enabled, role = Role.Button, pressedScale = 0.96f, onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (enabled) palette.onAccent else palette.muted,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+fun SecondaryPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalFilesPalette.current
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(FilesShapes.Pill)
+            .background(palette.surfaceHigh)
+            .border(1.dp, palette.hairline, FilesShapes.Pill)
+            .pressClickable(role = Role.Button, pressedScale = 0.96f, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            color = palette.text,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -1035,33 +1319,29 @@ fun SortChip(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalFilesPalette.current
-    Surface(
+    Row(
         modifier = modifier
             .clip(FilesShapes.Pill)
-            .clickable(onClick = onClick),
-        shape = FilesShapes.Pill,
-        color = palette.surface,
-        border = BorderStroke(1.dp, palette.hairline),
+            .background(palette.surfaceHigh)
+            .border(1.dp, palette.hairline, FilesShapes.Pill)
+            .pressClickable(role = Role.Button, pressedScale = 0.92f, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FilesIcon(
-                kind = FilesIconKind.Sort,
-                contentDescription = null,
-                modifier = Modifier.size(14.dp),
-                tint = palette.body,
-                strokeWidth = 2.dp,
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = sortChipText(spec),
-                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                color = palette.body,
-                maxLines = 1,
-            )
-        }
+        FilesIcon(
+            kind = FilesIconKind.Sort,
+            contentDescription = null,
+            modifier = Modifier.size(14.dp),
+            tint = palette.onAccentSoft,
+            strokeWidth = 2.dp,
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = sortChipText(spec),
+            style = MaterialTheme.typography.labelMedium,
+            color = palette.text,
+            maxLines = 1,
+        )
     }
 }
 
@@ -1077,67 +1357,98 @@ fun SearchField(
 ) {
     val palette = LocalFilesPalette.current
     val focusRequester = remember { FocusRequester() }
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val container by animateColorAsState(
+        targetValue = if (focused) palette.surfaceHigh else palette.surfaceAlt,
+        animationSpec = tween(durationMillis = 180),
+        label = "searchContainer",
+    )
+    val outline by animateColorAsState(
+        targetValue = if (focused) palette.accent.copy(alpha = 0.6f) else palette.hairline,
+        animationSpec = tween(durationMillis = 180),
+        label = "searchOutline",
+    )
     LaunchedEffect(requestFocus) {
         if (requestFocus) {
             runCatching { focusRequester.requestFocus() }
         }
     }
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = FilesShapes.Pill,
-        color = palette.surfaceAlt,
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(FilesShapes.Pill)
+            .background(container)
+            .border(1.5.dp, outline, FilesShapes.Pill)
+            .padding(start = 14.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.padding(start = 14.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        FilesIcon(
+            kind = FilesIconKind.Search,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = if (focused) palette.accent else palette.muted,
+            strokeWidth = 2.dp,
+        )
+        Spacer(Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 11.dp),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            FilesIcon(
-                kind = FilesIconKind.Search,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = palette.muted,
-                strokeWidth = 1.9.dp,
-            )
-            Spacer(Modifier.width(8.dp))
-            Box(
+            if (value.isEmpty()) {
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 12.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (value.isEmpty()) {
-                    Text(
-                        text = hint,
-                        style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                        color = palette.muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester),
-                    singleLine = true,
-                    textStyle = androidx.compose.material3.MaterialTheme.typography.bodyMedium.copy(color = palette.text),
-                    cursorBrush = SolidColor(palette.accent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                )
-            }
-            if (value.isNotEmpty()) {
-                HeaderIconButton(
-                    icon = FilesIconKind.Close,
-                    contentDescription = clearDescription,
-                    onClick = onClear,
-                    background = Color.Transparent,
-                    tint = palette.muted,
-                )
-            } else {
-                Spacer(Modifier.width(10.dp))
-            }
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.text),
+                cursorBrush = SolidColor(palette.accent),
+                interactionSource = interactionSource,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            )
         }
+        if (value.isNotEmpty()) {
+            HeaderIconButton(
+                icon = FilesIconKind.Close,
+                contentDescription = clearDescription,
+                onClick = onClear,
+                background = Color.Transparent,
+                tint = palette.muted,
+            )
+        } else {
+            Spacer(Modifier.width(10.dp))
+        }
+    }
+}
+
+/** 底部轻提示：深色胶囊样式，配合抬升表面保持一致的圆角语言。 */
+@Composable
+fun FilesSnackbarHost(
+    hostState: SnackbarHostState,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalFilesPalette.current
+    SnackbarHost(hostState = hostState, modifier = modifier) { data ->
+        Snackbar(
+            snackbarData = data,
+            shape = RoundedCornerShape(18.dp),
+            containerColor = palette.snackbar,
+            contentColor = palette.onSnackbar,
+            actionColor = palette.accent,
+        )
     }
 }
 
