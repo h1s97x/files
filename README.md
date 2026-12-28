@@ -2,7 +2,7 @@
 
 面向国内使用习惯的 Android 原生文件管理应用，对标 OPPO ColorOS 17 系统「文件管理」，全简体中文界面，纯本地、不联网，无账号、无云同步、无 AI、无广告、无统计，是 ZenKit 中文化工具套件的一员。
 
-> 当前状态：**v0.1.0（MVP）可构建**（debug APK 可产出，68 个 JVM 单元测试全部通过，已接入 ZenKit v1 统一图标；尚未在模拟器 / 真机做界面实测）。
+> 当前状态：**v0.2.0（视觉升级）可构建**（debug APK 可产出，68 个 JVM 单元测试全部通过，已接入 ZenKit v1 统一图标；主模拟器上完成了部分界面实测，未验清单见下文「验证结果」）。
 
 ## 功能
 
@@ -50,6 +50,23 @@
 - 采用**共享存储直接访问**（`java.io.File`），不使用 SAF 存储访问框架（原因见 [docs/DECISION.md](docs/DECISION.md)）。
 - Android 11（API 30）及以上申请「所有文件访问权限」（`MANAGE_EXTERNAL_STORAGE`），引导用户在系统设置中开启；Android 8.0–10（API 26–29）申请传统的读写外部存储运行时权限。
 - 权限说明页逐条解释：为什么需要、用于做什么、**明确不申请网络权限**；提供「去开启 / 重新检查 / 打开应用设置」入口。
+
+### 视觉与动效（0.2 视觉升级）
+
+对标 ColorOS 17 的视觉语言，本轮只做表现层升级，不新增功能：
+
+- **色板与 tonal 背景**：浅色 / 深色各一套语义色板（页面底色、顶部暖色晕染、面板 / 抬升面、描边 `hairline`、暖橙主色与强调渐变、危险色、八组深浅自适应的类型配色 `kindTone`）；每个页面以 `FilesBackdrop` 顶部品牌暖色晕染过渡到页面底色，状态栏与导航栏透明。
+- **圆角与间距体系**：`FilesShapes` 定义胶囊、面板（28dp）、卡片（24dp）、控件（18dp）、行（20dp）、徽标（15dp）、底部面板（顶部 28dp）等圆角；页面统一 16–20dp 外边距与 3 列等宽分类卡片。
+- **字体层级**：`FilesTypography` / Material 3 Typography 重定义大标题（30sp Bold 收紧字距）、标题、列表标题 / 副标题、辅助文字（`labelSmall`）与按钮文字，重要信息用正文色、次要信息用 `muted`。
+- **组件**：圆形描边顶栏图标按钮、渐变类型徽标、圆角卡片文件行（类型徽标 + 名称 + `大小 · 时间` / `文件夹 · 时间` + 文件夹箭头）、胶囊面包屑、列表汇总条 + 排序胶囊、抬升圆角多选栏与剪贴板条（渐变「粘贴到此 / 移动到此处」按钮）、自绘把手排序面板、重新设计的对话框（名称输入、删除确认、详情、操作进度条）与胶囊 Snackbar。
+- **页面**：首页（渐变存储卡片 + 三列分类卡片 + 隐私页脚）、目录浏览、分类（顶栏显示合计大小，行副标题显示所在位置）、全局搜索（空闲 / 加载 / 无结果 / 结果四态）、权限引导（三层圆形主视觉徽标 + 用途说明卡片 + 编号步骤 + 按钮组）、空状态与扫描态。
+- **动效与反馈**：
+  - 页面转场：授权态切换淡入淡出；首页 / 浏览 / 分类 / 搜索按返回栈深度做前进 / 后退方向的水平位移 + 淡入淡出；
+  - 列表入场：首页卡片与各列表按序号错落淡入上移（`staggeredEntrance`）；
+  - 列表重排：切换排序时通过 `Modifier.animateItem()` 平滑移动到新位置；
+  - 选中 / 多选：勾选框颜色与对勾弹入动画、文件行选中底色 / 描边渐变、文件夹箭头淡出、勾选框水平展开；
+  - 底部操作条与目录内搜索行带滑入滑出 + 淡入淡出动画；
+  - 按压与触感：卡片 / 按钮按下轻微回弹（`spring`），点击与长按带系统触感反馈（长按进入多选有 `LongPress` 反馈）。
 
 ### 首批明确未做（放后续版本）
 
@@ -118,7 +135,7 @@ app/src/main/kotlin/com/zenkit/files/
     CategoryScreen.kt      分类页：扫描态、列表、截断提示
     SearchScreen.kt        全局搜索页：输入框、结果汇总、排序、多选
     PermissionScreen.kt    权限说明与授权引导页
-    components/            FilesIcons（Canvas 图标）、FilesUi（FileRow、KindBadge、StorageBar、SelectionBar、ClipboardBar、各类对话框与底部面板、通用按钮与搜索框）
+    components/            FilesIcons（Canvas 图标）、FilesUi（FileRow、KindBadge、StorageBar、ListMetaBar、SelectionBar、ClipboardBar、各类对话框与底部面板、通用按钮与搜索框）、FilesMotion（FilesBackdrop、按压回弹 + 触感、错落入场）
     theme/FilesTheme.kt    浅 / 深色 FilesPalette、FilesShapes、kindTone、FilesTypography、FilesTheme
 app/src/main/res/
   values/strings.xml       全部中文文案
@@ -152,14 +169,18 @@ GRADLE_USER_HOME=F:/gradle ./gradlew :app:assembleDebug -PzenkitCommonPath=F:/co
 
 ## 验证结果
 
-- `:app:testDebugUnitTest`：**68 个测试全部通过**（10 个测试文件，BUILD SUCCESSFUL）。
-- `:app:assembleDebug`：**构建成功**，APK 11,227,634 字节（约 10.7 MB，`app/build/outputs/apk/debug/app-debug.apk`）。
-- 模拟器 / 真机实测：**未进行**。本机两台模拟器被其他会话占用，未去干扰；界面交互、权限引导流程、真实共享存储上的大文件复制 / 移动仅通过代码走查与 JVM 单测覆盖，待在空闲模拟器或真机上补一轮核验（开启授权可用 `adb shell appops set com.zenkit.files MANAGE_EXTERNAL_STORAGE allow`）。
+- `:app:testDebugUnitTest`：**68 个测试全部通过**（9 个测试类，0 失败 0 错误，BUILD SUCCESSFUL）。
+- `:app:assembleDebug`：**构建成功**，APK 10,938,218 字节（约 10.4 MB，`versionName 0.2.0` / `versionCode 2`，`app/build/outputs/apk/debug/app-debug.apk`）。
+- 主模拟器 `CnbPocket_API36`（1080×2400，API 36，与其它会话共用）部分实测：
+  - **浅色**：权限引导页、首页（含扫描中 / 扫描完成态）、目录浏览根目录与子目录（标题、位置副标题、胶囊面包屑、汇总条 + 排序胶囊、文件行与文件夹箭头）、空目录空状态、搜索空闲与搜索结果、排序面板、分类页（升级前构建）、多选栏（升级前构建）。
+  - **深色**：权限引导页、首页、分类页、多选栏、详情对话框。
+  - 新构建（0.2.0 最终版）在模拟器上复核了浅色首页与目录浏览。
+- **未在模拟器验证的项**：浅色分类页新顶栏「合计大小」副标题、多选栏去掉重复计数后的观感、剪贴板条（带渐变「粘贴到此」按钮）、名称输入 / 删除确认对话框、操作进度对话框、深色目录浏览 / 搜索页 / 排序面板、排序切换重排动画与页面转场动效的实际观感、新建 / 重命名 / 删除 / 粘贴完整流程与触感反馈、大文件复制取消。共用模拟器当时被多个会话频繁抢占焦点，逐屏实测中断，待统一验收时补齐（开启授权可用 `adb shell appops set com.zenkit.files MANAGE_EXTERNAL_STORAGE allow`）。
 
 ## 已知限制与降级项
 
 - **访问方式**：采用 `MANAGE_EXTERNAL_STORAGE`（所有文件访问权限）直接访问共享存储，而非 SAF；上架 Google Play 需说明用途（国内渠道 / 侧载不受影响）。
-- **未在设备上验证**：授权引导页跳转系统设置、Compose 界面布局、大文件取消时的真实磁盘行为均未经模拟器 / 真机实测；`domain/` 与 `LocalFileSystem` 有 68 个 JVM 单测兜底。
+- **未在设备上完整验证**：见上文「未在模拟器验证的项」；`domain/` 与 `LocalFileSystem` 有 68 个 JVM 单测兜底，界面层以主模拟器上已完成的浅 / 深色页面走查为准。
 - **未做 ViewModel / 界面自动化测试**：单测只覆盖 `domain/` 与 `data/LocalFileSystem`（真实临时目录）。
 - **全盘扫描为内存索引**：最多扫描 30,000 个文件、搜索最多返回 200 条；超出时截断并提示，不做分页或持久化索引；根目录下的 `Android` 目录与隐藏目录（`.` 开头）不参与统计与搜索，但可在目录浏览中直接进入。
 - **分类规则为扩展名启发式**：下载分类取 `Download` / `Downloads` 目录内文件（含其中的安装包与压缩包，会与安装包分类重复计数）；不含 `Telegram`、`WeiXin` 等第三方应用私有目录的特判。
