@@ -41,15 +41,15 @@
 ## P4 — 资源与图标
 
 - [x] `strings.xml` 全中文文案、`themes.xml`
-- [x] 占位图标 `drawable/ic_launcher_placeholder.xml`
-- [ ] 接入 ZenKit v1 统一图标（`mipmap-anydpi-v26/ic_launcher.xml` + 前景 / 背景 PNG + 传统兜底 PNG）
+- [x] 占位图标 `drawable/ic_launcher_placeholder.xml`（已移除）
+- [x] 接入 ZenKit v1 统一图标（`mipmap-anydpi-v26/ic_launcher.xml` / `ic_launcher_round.xml` + `mipmap-xxxhdpi` 前景 / 背景 PNG + mdpi–xxxhdpi 传统兜底 PNG）
 
 ## P5 — 测试与交付
 
 - [x] `domain` 与 `LocalFileSystem` JVM 单测 68 个全部通过
 - [x] `assembleDebug` 构建成功
 - [x] 中文文档：README.md、CHANGELOG.md、docs/EXECUTION_PLAN.md、docs/DECISION.md
-- [ ] 本地 git 提交（不 push）
+- [x] 本地 git 提交（不 push，等用户确认）
 - [ ] 模拟器 / 真机核验（授权引导、六分类扫描、目录浏览与面包屑、新建 / 重命名 / 删除、复制剪切粘贴、大文件取消、深色模式）
 
 ## 后续版本候选

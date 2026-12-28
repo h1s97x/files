@@ -2,7 +2,7 @@
 
 面向国内使用习惯的 Android 原生文件管理应用，对标 OPPO ColorOS 17 系统「文件管理」，全简体中文界面，纯本地、不联网，无账号、无云同步、无 AI、无广告、无统计，是 ZenKit 中文化工具套件的一员。
 
-> 当前状态：**v0.1.0（MVP）可构建**（debug APK 可产出，68 个 JVM 单元测试全部通过；尚未在模拟器 / 真机做界面实测；应用图标暂为占位，下一步接入 ZenKit v1 统一图标）。
+> 当前状态：**v0.1.0（MVP）可构建**（debug APK 可产出，68 个 JVM 单元测试全部通过，已接入 ZenKit v1 统一图标；尚未在模拟器 / 真机做界面实测）。
 
 ## 功能
 
@@ -77,7 +77,7 @@
 - 共享设计系统：`com.zenkit:common` 0.1.0（本仓库不修改，通过 `-PzenkitCommonPath=F:/code/h1s97x/zenkit-common` 以 composite build 引用；复用 `ZenKitTheme`、`ZenKitColors`、`ZenKitShapes`，本仓库定义 `FilesPalette` / `FilesShapes` 与 Canvas 图标集）
 - 依赖原则：除 Compose / AndroidX / `zenkit-common` 外不引入额外三方库；不引入 Room / DataStore / 导航库（路由为 `FilesViewModel` 内 sealed `Route`）；测试只用 `kotlin("test-junit")`
 - 无 GMS、Firebase、广告或统计 SDK；**未声明 `INTERNET` 权限**
-- 图标：MVP 先用占位图标（`res/drawable/ic_launcher_placeholder.xml`），下一步接入 ZenKit v1 统一图标
+- 图标：接入 ZenKit v1 统一图标（`res/mipmap-anydpi-v26/ic_launcher.xml` / `ic_launcher_round.xml` 引用 `mipmap-xxxhdpi/ic_launcher_foreground.png` + `ic_launcher_background.png` 自适应层，另有 mdpi–xxxhdpi 传统兜底 `ic_launcher.png` / `ic_launcher_round.png`）
 
 ## 权限与隐私
 
@@ -123,7 +123,8 @@ app/src/main/kotlin/com/zenkit/files/
 app/src/main/res/
   values/strings.xml       全部中文文案
   values/themes.xml        无 ActionBar 的启动主题
-  drawable/ic_launcher_placeholder.xml  占位图标（下一步替换为 ZenKit v1 统一图标）
+  mipmap-anydpi-v26/       自适应图标（ic_launcher / ic_launcher_round）
+  mipmap-*/                传统兜底图标（mdpi–xxxhdpi）+ xxxhdpi 自适应前景 / 背景层
 app/src/test/java/com/zenkit/files/
   domain/FileManagerTest.kt        9 个用例：复制 / 剪切粘贴、冲突改名、同目录与自身跳过、目标不存在、部分失败、取消、批量删除
   domain/StorageScannerTest.kt     7 个用例：索引跳过隐藏 / Android / 不可读、截断、取消、搜索与结果上限、分类汇总与过滤
@@ -152,7 +153,7 @@ GRADLE_USER_HOME=F:/gradle ./gradlew :app:assembleDebug -PzenkitCommonPath=F:/co
 ## 验证结果
 
 - `:app:testDebugUnitTest`：**68 个测试全部通过**（10 个测试文件，BUILD SUCCESSFUL）。
-- `:app:assembleDebug`：**构建成功**，APK 10,682,734 字节（约 10.2 MB，`app/build/outputs/apk/debug/app-debug.apk`）。
+- `:app:assembleDebug`：**构建成功**，APK 11,227,634 字节（约 10.7 MB，`app/build/outputs/apk/debug/app-debug.apk`）。
 - 模拟器 / 真机实测：**未进行**。本机两台模拟器被其他会话占用，未去干扰；界面交互、权限引导流程、真实共享存储上的大文件复制 / 移动仅通过代码走查与 JVM 单测覆盖，待在空闲模拟器或真机上补一轮核验（开启授权可用 `adb shell appops set com.zenkit.files MANAGE_EXTERNAL_STORAGE allow`）。
 
 ## 已知限制与降级项
@@ -165,7 +166,6 @@ GRADLE_USER_HOME=F:/gradle ./gradlew :app:assembleDebug -PzenkitCommonPath=F:/co
 - **文件操作**：不支持跨存储（SD 卡 / U 盘）选择目标；不存在系统回收站，删除即永久删除（有二次确认）；重命名不提供撤销。
 - **体积统计**：文件夹大小在列表行中不显示（仅显示「文件夹 · 修改时间」），详情中递归统计（符号链接按不跟随处理）。
 - **符号链接与权限**：`LocalFileSystem` 基于 `java.io.File`，不解析符号链接；只读目录 / 文件会映射为 `PERMISSION_DENIED` 并在操作结果中提示。
-- **图标**：当前为占位矢量图，待接入 ZenKit v1 统一图标。
 - **未添加 CI**：仓库暂无 `.cnb.yml`。
 
 ## 对共享库 zenkit-common 的建议（本次未修改）

@@ -19,4 +19,4 @@ The format is based on Keep a Changelog.
 - Pure-Kotlin `domain` layer (`PathUtils`, `FileClassifier`, `FileSorter`, `FileSearch`, `FileFormat`, `PastePlanner`, `StorageScanner`, `FileManager`) and `data` layer (`LocalFileSystem`, `StorageAccess`, `AppContainer`).
 - 68 JVM unit tests (domain + LocalFileSystem on real temp directories), all passing.
 - Docs: Chinese README, execution plan, decision record (shared storage vs SAF), changelog.
-- Placeholder vector launcher icon (`res/drawable/ic_launcher_placeholder.xml`).
+- Unified ZenKit v1 launcher icon: adaptive foreground / background PNG layers in `mipmap-xxxhdpi`, `mipmap-anydpi-v26/ic_launcher.xml` and `ic_launcher_round.xml`, legacy `ic_launcher` / `ic_launcher_round` PNGs for mdpi–xxxhdpi, manifest `android:icon` / `android:roundIcon`; placeholder vector removed.
