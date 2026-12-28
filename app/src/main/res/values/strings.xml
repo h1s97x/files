@@ -49,6 +49,7 @@
 
     <!-- 浏览 -->
     <string name="browser_root_name">内部存储</string>
+    <string name="browser_root_subtitle">根目录 · 全部文件夹</string>
     <string name="browser_back">返回</string>
     <string name="browser_search_hint">在当前文件夹搜索</string>
     <string name="browser_count">%1$d 项</string>
@@ -90,6 +91,7 @@
     <string name="sort_title">排序方式</string>
     <string name="sort_field_label">排序字段</string>
     <string name="sort_order_label">排列顺序</string>
+    <string name="category_total_size">合计 %1$s</string>
     <string name="sort_by_name">名称</string>
     <string name="sort_by_size">大小</string>
     <string name="sort_by_time">修改时间</string>
