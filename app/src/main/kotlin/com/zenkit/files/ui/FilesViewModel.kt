@@ -1,0 +1,878 @@
+package com.zenkit.files.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.zenkit.files.data.AppContainer
+import com.zenkit.files.domain.CategoryAnalyzer
+import com.zenkit.files.domain.CategorySummary
+import com.zenkit.files.domain.ClipboardMode
+import com.zenkit.files.domain.ClipboardState
+import com.zenkit.files.domain.ErrorKind
+import com.zenkit.files.domain.FileEntry
+import com.zenkit.files.domain.FileOpException
+import com.zenkit.files.domain.FileSearch
+import com.zenkit.files.domain.FileSorter
+import com.zenkit.files.domain.HomeCategory
+import com.zenkit.files.domain.NameError
+import com.zenkit.files.domain.PathCrumb
+import com.zenkit.files.domain.PathUtils
+import com.zenkit.files.domain.SizeInfo
+import com.zenkit.files.domain.SortSpec
+import com.zenkit.files.domain.StorageIndex
+import com.zenkit.files.domain.StorageScanner
+import com.zenkit.files.domain.StorageStats
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.coroutines.coroutineContext
+
+sealed interface Route {
+    data object Home : Route
+    data class Browser(val dir: String) : Route
+    data class Category(val category: HomeCategory) : Route
+    data object Search : Route
+}
+
+enum class OpKind { PASTE, DELETE }
+
+sealed interface NameIssue {
+    data class Invalid(val error: NameError) : NameIssue
+    data class Failed(val kind: ErrorKind) : NameIssue
+}
+
+sealed interface Overlay {
+    data class NewFolder(val issue: NameIssue? = null) : Overlay
+    data class Rename(val entry: FileEntry, val issue: NameIssue? = null) : Overlay
+    data class DeleteConfirm(val entries: List<FileEntry>) : Overlay
+    data class Details(
+        val entry: FileEntry,
+        val size: SizeInfo? = null,
+        val loading: Boolean = false,
+        val error: ErrorKind? = null,
+    ) : Overlay
+}
+
+sealed interface UiEvent {
+    data class Created(val name: String) : UiEvent
+    data class Renamed(val name: String) : UiEvent
+    data class Deleted(val count: Int) : UiEvent
+    data class DeletePartial(val succeeded: Int, val failed: Int, val firstError: ErrorKind) : UiEvent
+    data class PasteFinished(
+        val mode: ClipboardMode,
+        val succeeded: Int,
+        val skipped: Int,
+        val failed: Int,
+        val firstError: ErrorKind?,
+        val cancelled: Boolean,
+    ) : UiEvent
+    data class ClipboardSet(val mode: ClipboardMode, val count: Int) : UiEvent
+    data object ClipboardCleared : UiEvent
+}
+
+data class HomeUiState(
+    val stats: StorageStats? = null,
+    val statsError: ErrorKind? = null,
+    val summary: Map<HomeCategory, CategorySummary> = emptyMap(),
+    val scanning: Boolean = false,
+    val indexReady: Boolean = false,
+    val truncated: Boolean = false,
+    val fileCount: Int = 0,
+)
+
+data class BrowserUiState(
+    val dir: String = "",
+    val crumbs: List<PathCrumb> = emptyList(),
+    val entries: List<FileEntry> = emptyList(),
+    val totalCount: Int = 0,
+    val loading: Boolean = false,
+    val error: ErrorKind? = null,
+    val query: String = "",
+    val searchMode: Boolean = false,
+)
+
+data class CategoryUiState(
+    val category: HomeCategory? = null,
+    val entries: List<FileEntry> = emptyList(),
+    val loading: Boolean = false,
+    val indexReady: Boolean = false,
+    val truncated: Boolean = false,
+    val scanning: Boolean = false,
+)
+
+data class SearchUiState(
+    val query: String = "",
+    val results: List<FileEntry> = emptyList(),
+    val searching: Boolean = false,
+    val truncated: Boolean = false,
+    val ran: Boolean = false,
+    val error: ErrorKind? = null,
+)
+
+data class OperationUiState(
+    val kind: OpKind,
+    val pasteMode: ClipboardMode? = null,
+    val itemIndex: Int = 0,
+    val itemCount: Int = 1,
+    val itemName: String = "",
+    val fraction: Float = 0f,
+    val bytesCopied: Long = 0L,
+    val totalBytes: Long = 0L,
+    val filesCopied: Int = 0,
+    val filesTotal: Int = 0,
+)
+
+data class FilesUiState(
+    val storageRoot: String = "",
+    val hasAccess: Boolean = false,
+    val route: Route = Route.Home,
+    val backStack: List<Route> = listOf(Route.Home),
+    val home: HomeUiState = HomeUiState(),
+    val browser: BrowserUiState = BrowserUiState(),
+    val category: CategoryUiState = CategoryUiState(),
+    val search: SearchUiState = SearchUiState(),
+    val sort: SortSpec = SortSpec(),
+    val clipboard: ClipboardState? = null,
+    val selecting: Boolean = false,
+    val selected: Set<String> = emptySet(),
+    val overlay: Overlay? = null,
+    val operation: OperationUiState? = null,
+) {
+    val canGoBack: Boolean get() = backStack.size > 1
+}
+
+class FilesViewModel(private val container: AppContainer) : ViewModel() {
+
+    private val _state = MutableStateFlow(FilesUiState(storageRoot = container.storageRoot))
+    val state: StateFlow<FilesUiState> = _state.asStateFlow()
+
+    private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 16)
+    val events: SharedFlow<UiEvent> = _events.asSharedFlow()
+
+    private var indexCache: StorageIndex? = null
+    private var indexValid = false
+    private var indexStale = false
+
+    private var scanJob: Job? = null
+    private var statsJob: Job? = null
+    private var browserJob: Job? = null
+    private var searchJob: Job? = null
+    private var operationJob: Job? = null
+    private var detailsJob: Job? = null
+
+    @Volatile
+    private var cancelOperation = false
+
+    // ---------- 权限与首页 ----------
+
+    fun onResume() {
+        refreshAccess()
+    }
+
+    fun refreshAccess() {
+        val granted = container.hasAccess()
+        val wasGranted = _state.value.hasAccess
+        _state.update { it.copy(hasAccess = granted) }
+        if (granted) {
+            refreshStats()
+            if (!wasGranted) {
+                // 刚获得授权：重新扫描
+                indexValid = false
+                indexStale = true
+            }
+            ensureIndex()
+        }
+    }
+
+    fun refreshStats() {
+        if (!container.hasAccess()) return
+        statsJob?.cancel()
+        statsJob = viewModelScope.launch {
+            try {
+                val stats = container.fileSystem.storageStats(container.storageRoot)
+                _state.update { it.copy(home = it.home.copy(stats = stats, statsError = null)) }
+            } catch (e: FileOpException) {
+                _state.update { it.copy(home = it.home.copy(statsError = e.kind)) }
+            } catch (_: Exception) {
+                _state.update { it.copy(home = it.home.copy(statsError = ErrorKind.IO_ERROR)) }
+            }
+        }
+    }
+
+    fun refreshHome() {
+        refreshStats()
+        ensureIndex(force = true)
+    }
+
+    private fun ensureIndex(force: Boolean = false) {
+        if (!container.hasAccess()) return
+        if (!force && indexValid && !indexStale) {
+            applyIndexToUi()
+            return
+        }
+        scanJob?.cancel()
+        _state.update { s ->
+            s.copy(
+                home = s.home.copy(scanning = true),
+                category = if (s.route is Route.Category) {
+                    s.category.copy(scanning = true, loading = s.category.entries.isEmpty())
+                } else {
+                    s.category
+                },
+            )
+        }
+        scanJob = viewModelScope.launch {
+            val result = container.scanner.index(
+                root = container.storageRoot,
+                maxFiles = StorageScanner.DEFAULT_MAX_FILES,
+                isCancelled = { !isActive },
+            )
+            if (!isActive) return@launch
+            indexCache = result
+            indexValid = true
+            indexStale = false
+            applyIndexToUi()
+        }
+    }
+
+    private fun applyIndexToUi() {
+        val cache = indexCache ?: return
+        val root = container.storageRoot
+        val summary = CategoryAnalyzer.summarize(root, cache.files)
+        _state.update { s ->
+            val category = s.category
+            val newCategory = if (s.route is Route.Category && category.category != null) {
+                category.copy(
+                    entries = CategoryAnalyzer.filter(root, cache.files, category.category),
+                    loading = false,
+                    indexReady = true,
+                    truncated = cache.truncated,
+                    scanning = false,
+                )
+            } else {
+                category.copy(scanning = false)
+            }
+            s.copy(
+                home = s.home.copy(
+                    summary = summary,
+                    scanning = false,
+                    indexReady = true,
+                    truncated = cache.truncated,
+                    fileCount = cache.files.size,
+                ),
+                category = newCategory,
+            )
+        }
+    }
+
+    // ---------- 导航 ----------
+
+    fun openRoot() = navigate(Route.Browser(container.storageRoot))
+
+    fun openCategory(category: HomeCategory) = navigate(Route.Category(category))
+
+    fun openSearch() = navigate(Route.Search)
+
+    fun openDirectory(dir: String) = navigate(Route.Browser(PathUtils.normalize(dir)))
+
+    private fun navigate(route: Route) {
+        if (_state.value.route == route) return
+        _state.update {
+            it.copy(
+                backStack = it.backStack + route,
+                route = route,
+                selecting = false,
+                selected = emptySet(),
+                overlay = null,
+            )
+        }
+        activate(route)
+    }
+
+    /** 返回上一级；已在首页时返回 false。 */
+    fun back(): Boolean {
+        val stack = _state.value.backStack
+        if (stack.size <= 1) return false
+        val newStack = stack.dropLast(1)
+        val route = newStack.last()
+        _state.update {
+            it.copy(
+                backStack = newStack,
+                route = route,
+                selecting = false,
+                selected = emptySet(),
+                overlay = null,
+            )
+        }
+        activate(route)
+        return true
+    }
+
+    private fun activate(route: Route) {
+        when (route) {
+            Route.Home -> {
+                refreshStats()
+                ensureIndex()
+            }
+            is Route.Browser -> loadBrowser(route.dir)
+            is Route.Category -> loadCategory(route.category)
+            Route.Search -> resetSearch()
+        }
+    }
+
+    // ---------- 浏览 ----------
+
+    private fun loadBrowser(dir: String) {
+        val normalized = PathUtils.normalize(dir)
+        browserJob?.cancel()
+        _state.update { s ->
+            s.copy(
+                browser = BrowserUiState(
+                    dir = normalized,
+                    crumbs = PathUtils.breadcrumbs(container.storageRoot, normalized, ROOT_LABEL),
+                    loading = true,
+                ),
+            )
+        }
+        browserJob = viewModelScope.launch {
+            try {
+                val list = container.fileSystem.list(normalized)
+                _state.update { s ->
+                    if (s.route == Route.Browser(normalized)) {
+                        s.copy(
+                            browser = s.browser.copy(
+                                entries = list,
+                                totalCount = list.size,
+                                loading = false,
+                                error = null,
+                            ),
+                        )
+                    } else {
+                        s
+                    }
+                }
+            } catch (e: FileOpException) {
+                _state.update { s ->
+                    if (s.route == Route.Browser(normalized)) {
+                        s.copy(browser = s.browser.copy(loading = false, error = e.kind))
+                    } else {
+                        s
+                    }
+                }
+            } catch (_: Exception) {
+                _state.update { s ->
+                    if (s.route == Route.Browser(normalized)) {
+                        s.copy(browser = s.browser.copy(loading = false, error = ErrorKind.IO_ERROR))
+                    } else {
+                        s
+                    }
+                }
+            }
+        }
+    }
+
+    fun refreshBrowser() {
+        val route = _state.value.route
+        if (route is Route.Browser) loadBrowser(route.dir)
+    }
+
+    fun setSort(spec: SortSpec) {
+        _state.update { it.copy(sort = spec) }
+    }
+
+    fun toggleBrowserSearch() {
+        _state.update { s ->
+            val mode = !s.browser.searchMode
+            s.copy(browser = s.browser.copy(searchMode = mode, query = if (mode) s.browser.query else ""))
+        }
+    }
+
+    fun setBrowserQuery(query: String) {
+        _state.update { it.copy(browser = it.browser.copy(query = query)) }
+    }
+
+    fun clearBrowserQuery() {
+        _state.update { it.copy(browser = it.browser.copy(query = "")) }
+    }
+
+    // ---------- 分类 ----------
+
+    private fun loadCategory(category: HomeCategory) {
+        val cache = indexCache
+        val fresh = indexValid && !indexStale && cache != null
+        val root = container.storageRoot
+        _state.update { s ->
+            val entries = if (cache != null) CategoryAnalyzer.filter(root, cache.files, category) else emptyList()
+            s.copy(
+                category = CategoryUiState(
+                    category = category,
+                    entries = entries,
+                    loading = !fresh,
+                    indexReady = cache != null,
+                    truncated = cache?.truncated ?: false,
+                    scanning = !fresh,
+                ),
+            )
+        }
+        if (!fresh) ensureIndex()
+    }
+
+    fun refreshCategory() {
+        ensureIndex(force = true)
+    }
+
+    // ---------- 搜索 ----------
+
+    private fun resetSearch() {
+        searchJob?.cancel()
+        _state.update { it.copy(search = SearchUiState()) }
+    }
+
+    fun setSearchQuery(query: String) {
+        _state.update { it.copy(search = it.search.copy(query = query)) }
+        searchJob?.cancel()
+        if (query.isBlank()) {
+            _state.update { it.copy(search = it.search.copy(results = emptyList(), searching = false, truncated = false, ran = false, error = null)) }
+            return
+        }
+        searchJob = viewModelScope.launch {
+            delay(SEARCH_DEBOUNCE_MS)
+            runSearch(query)
+        }
+    }
+
+    private suspend fun runSearch(query: String) {
+        val self = coroutineContext[Job]
+        _state.update { it.copy(search = it.search.copy(searching = true, error = null)) }
+        try {
+            val result = container.scanner.search(
+                root = container.storageRoot,
+                query = query,
+                maxResults = StorageScanner.DEFAULT_MAX_RESULTS,
+                isCancelled = { self?.isActive == false },
+            )
+            if (self?.isActive == false) return
+            _state.update { s ->
+                if (s.route == Route.Search && s.search.query == query) {
+                    s.copy(
+                        search = s.search.copy(
+                            results = result.entries,
+                            truncated = result.truncated,
+                            searching = false,
+                            ran = true,
+                            error = null,
+                        ),
+                    )
+                } else {
+                    s
+                }
+            }
+        } catch (e: FileOpException) {
+            _state.update { s ->
+                if (s.route == Route.Search) {
+                    s.copy(search = s.search.copy(searching = false, ran = true, error = e.kind))
+                } else {
+                    s
+                }
+            }
+        } catch (_: Exception) {
+            _state.update { s ->
+                if (s.route == Route.Search) {
+                    s.copy(search = s.search.copy(searching = false, ran = true, error = ErrorKind.IO_ERROR))
+                } else {
+                    s
+                }
+            }
+        }
+    }
+
+    // ---------- 多选 ----------
+
+    private fun sortedEntries(entries: List<FileEntry>): List<FileEntry> =
+        FileSorter.sort(entries, _state.value.sort)
+
+    /** 当前页面按「排序 + 过滤」后实际展示的条目。 */
+    private fun currentVisibleEntries(): List<FileEntry> {
+        val s = _state.value
+        return when (s.route) {
+            is Route.Browser -> FileSearch.filter(sortedEntries(s.browser.entries), s.browser.query)
+            is Route.Category -> sortedEntries(s.category.entries)
+            Route.Search -> sortedEntries(s.search.results)
+            Route.Home -> emptyList()
+        }
+    }
+
+    private fun selectedEntries(): List<FileEntry> {
+        val selected = _state.value.selected
+        if (selected.isEmpty()) return emptyList()
+        val s = _state.value
+        val known = HashMap<String, FileEntry>()
+        for (e in s.browser.entries) known[e.path] = e
+        for (e in s.category.entries) known[e.path] = e
+        for (e in s.search.results) known[e.path] = e
+        return selected.mapNotNull { known[it] }
+    }
+
+    fun enterSelection(path: String) {
+        _state.update { s -> s.copy(selecting = true, selected = s.selected + path) }
+    }
+
+    fun toggleSelect(path: String) {
+        _state.update { s ->
+            val next = if (path in s.selected) s.selected - path else s.selected + path
+            s.copy(selected = next, selecting = next.isNotEmpty())
+        }
+    }
+
+    fun selectAll() {
+        val paths = currentVisibleEntries().map { it.path }.toSet()
+        _state.update { it.copy(selecting = paths.isNotEmpty(), selected = paths) }
+    }
+
+    fun clearSelection() {
+        _state.update { it.copy(selecting = false, selected = emptySet()) }
+    }
+
+    // ---------- 剪贴板与粘贴 ----------
+
+    fun copySelection() = setClipboardFromSelection(ClipboardMode.COPY)
+
+    fun cutSelection() = setClipboardFromSelection(ClipboardMode.CUT)
+
+    private fun setClipboardFromSelection(mode: ClipboardMode) {
+        val paths = selectedEntries().map { it.path }.ifEmpty { _state.value.selected.toList() }
+        if (paths.isEmpty()) return
+        copyPaths(paths, mode)
+    }
+
+    fun copyPaths(paths: List<String>, mode: ClipboardMode) {
+        val normalized = paths.map { PathUtils.normalize(it) }.distinct()
+        if (normalized.isEmpty()) return
+        _state.update {
+            it.copy(
+                clipboard = ClipboardState(mode, normalized),
+                selecting = false,
+                selected = emptySet(),
+            )
+        }
+        _events.tryEmit(UiEvent.ClipboardSet(mode, normalized.size))
+    }
+
+    fun clearClipboard() {
+        _state.update { it.copy(clipboard = null) }
+        _events.tryEmit(UiEvent.ClipboardCleared)
+    }
+
+    fun paste(targetDir: String) {
+        val clip = _state.value.clipboard ?: return
+        if (operationJob?.isActive == true) return
+        cancelOperation = false
+        operationJob = viewModelScope.launch {
+            _state.update { s ->
+                s.copy(
+                    operation = OperationUiState(
+                        kind = OpKind.PASTE,
+                        pasteMode = clip.mode,
+                        itemIndex = 1,
+                        itemCount = clip.paths.size.coerceAtLeast(1),
+                        itemName = PathUtils.nameOf(clip.paths.first()),
+                        fraction = 0f,
+                    ),
+                    selecting = false,
+                    selected = emptySet(),
+                )
+            }
+            val result = try {
+                container.fileManager.paste(
+                    clipboard = clip,
+                    targetDir = targetDir,
+                    onProgress = { p -> updatePasteProgress(p) },
+                    isCancelled = { cancelOperation },
+                )
+            } finally {
+                _state.update { it.copy(operation = null) }
+            }
+            _state.update { s ->
+                // 复制：全部成功则清空剪贴板，否则保留以便重试。
+                // 剪切：只保留失败项（已移动/已跳过的无需再次剪切），全部成功则清空。
+                val remaining = when {
+                    clip.mode == ClipboardMode.CUT -> result.failures.map { it.path }
+                    result.failures.isNotEmpty() || result.cancelled -> clip.paths
+                    else -> emptyList()
+                }
+                s.copy(
+                    clipboard = if (remaining.isEmpty()) null else ClipboardState(clip.mode, remaining),
+                )
+            }
+            _events.tryEmit(
+                UiEvent.PasteFinished(
+                    mode = clip.mode,
+                    succeeded = result.succeeded,
+                    skipped = result.skipped.size,
+                    failed = result.failures.size,
+                    firstError = result.failures.firstOrNull()?.kind,
+                    cancelled = result.cancelled,
+                ),
+            )
+            afterMutation()
+        }
+    }
+
+    private fun updatePasteProgress(p: com.zenkit.files.domain.PasteProgress) {
+        val total = p.itemCount.coerceAtLeast(1)
+        val copy = p.copy
+        val inner = if (copy != null && copy.totalBytes > 0L) {
+            (copy.bytesCopied.toFloat() / copy.totalBytes.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val fraction = (((p.itemIndex - 1).coerceAtLeast(0) + inner) / total).coerceIn(0f, 1f)
+        _state.update { s ->
+            val op = s.operation ?: return@update s
+            s.copy(
+                operation = op.copy(
+                    itemIndex = p.itemIndex,
+                    itemCount = p.itemCount,
+                    itemName = p.itemName,
+                    fraction = fraction,
+                    bytesCopied = copy?.bytesCopied ?: 0L,
+                    totalBytes = copy?.totalBytes ?: 0L,
+                    filesCopied = copy?.filesCopied ?: 0,
+                    filesTotal = copy?.filesTotal ?: 0,
+                ),
+            )
+        }
+    }
+
+    fun cancelOperation() {
+        if (_state.value.operation?.kind == OpKind.PASTE) cancelOperation = true
+    }
+
+    // ---------- 新建 / 重命名 / 删除 ----------
+
+    fun requestNewFolder() {
+        if (_state.value.route !is Route.Browser) return
+        _state.update { it.copy(overlay = Overlay.NewFolder()) }
+    }
+
+    fun requestRenameSelected() {
+        val entry = selectedEntries().singleOrNull() ?: return
+        _state.update { it.copy(overlay = Overlay.Rename(entry)) }
+    }
+
+    fun requestRename(entry: FileEntry) {
+        _state.update { it.copy(overlay = Overlay.Rename(entry)) }
+    }
+
+    fun requestDeleteSelected() {
+        val entries = selectedEntries()
+        if (entries.isEmpty()) return
+        _state.update { it.copy(overlay = Overlay.DeleteConfirm(entries)) }
+    }
+
+    fun requestDelete(entry: FileEntry) {
+        _state.update { it.copy(overlay = Overlay.DeleteConfirm(listOf(entry))) }
+    }
+
+    fun dismissOverlay() {
+        detailsJob?.cancel()
+        _state.update { it.copy(overlay = null) }
+    }
+
+    fun submitName(rawName: String) {
+        when (val overlay = _state.value.overlay) {
+            is Overlay.NewFolder -> submitNewFolder(overlay, rawName)
+            is Overlay.Rename -> submitRename(overlay, rawName)
+            else -> Unit
+        }
+    }
+
+    private fun submitNewFolder(overlay: Overlay.NewFolder, rawName: String) {
+        val dir = (_state.value.route as? Route.Browser)?.dir ?: return
+        val check = PathUtils.validateName(rawName)
+        if (check.error != null) {
+            _state.update { if (it.overlay is Overlay.NewFolder) it.copy(overlay = overlay.copy(issue = NameIssue.Invalid(check.error))) else it }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val entry = container.fileSystem.createDirectory(dir, check.cleanName)
+                _state.update { if (it.overlay is Overlay.NewFolder) it.copy(overlay = null) else it }
+                _events.tryEmit(UiEvent.Created(entry.name))
+                afterMutation()
+            } catch (e: FileOpException) {
+                _state.update { if (it.overlay is Overlay.NewFolder) it.copy(overlay = overlay.copy(issue = NameIssue.Failed(e.kind))) else it }
+            } catch (_: Exception) {
+                _state.update { if (it.overlay is Overlay.NewFolder) it.copy(overlay = overlay.copy(issue = NameIssue.Failed(ErrorKind.IO_ERROR))) else it }
+            }
+        }
+    }
+
+    private fun submitRename(overlay: Overlay.Rename, rawName: String) {
+        val check = PathUtils.validateName(rawName)
+        if (check.error != null) {
+            _state.update { if (it.overlay is Overlay.Rename) it.copy(overlay = overlay.copy(issue = NameIssue.Invalid(check.error))) else it }
+            return
+        }
+        if (check.cleanName == overlay.entry.name) {
+            _state.update { if (it.overlay is Overlay.Rename) it.copy(overlay = null) else it }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val renamed = container.fileSystem.rename(overlay.entry.path, check.cleanName)
+                _state.update { s ->
+                    if (s.overlay is Overlay.Rename) {
+                        s.copy(overlay = null, selecting = false, selected = emptySet())
+                    } else {
+                        s
+                    }
+                }
+                _events.tryEmit(UiEvent.Renamed(renamed.name))
+                afterMutation()
+            } catch (e: FileOpException) {
+                _state.update { if (it.overlay is Overlay.Rename) it.copy(overlay = overlay.copy(issue = NameIssue.Failed(e.kind))) else it }
+            } catch (_: Exception) {
+                _state.update { if (it.overlay is Overlay.Rename) it.copy(overlay = overlay.copy(issue = NameIssue.Failed(ErrorKind.IO_ERROR))) else it }
+            }
+        }
+    }
+
+    fun confirmDelete() {
+        val overlay = _state.value.overlay as? Overlay.DeleteConfirm ?: return
+        _state.update { it.copy(overlay = null) }
+        startDelete(overlay.entries)
+    }
+
+    private fun startDelete(entries: List<FileEntry>) {
+        if (entries.isEmpty() || operationJob?.isActive == true) return
+        val total = entries.size
+        operationJob = viewModelScope.launch {
+            _state.update { s ->
+                s.copy(
+                    operation = OperationUiState(
+                        kind = OpKind.DELETE,
+                        itemIndex = 0,
+                        itemCount = total,
+                        itemName = entries.first().name,
+                        fraction = 0f,
+                    ),
+                )
+            }
+            val result = try {
+                container.fileManager.deleteAll(entries.map { it.path }) { done, _ ->
+                    _state.update { s ->
+                        val op = s.operation ?: return@update s
+                        s.copy(
+                            operation = op.copy(
+                                itemIndex = done,
+                                itemCount = total,
+                                itemName = entries.getOrNull(done.coerceAtMost(total) - 1)?.name ?: "",
+                                fraction = done.toFloat() / total.toFloat(),
+                            ),
+                        )
+                    }
+                }
+            } finally {
+                _state.update { it.copy(operation = null) }
+            }
+            _state.update { s -> s.copy(selecting = false, selected = emptySet()) }
+            if (result.failures.isEmpty()) {
+                _events.tryEmit(UiEvent.Deleted(result.succeeded))
+            } else {
+                _events.tryEmit(UiEvent.DeletePartial(result.succeeded, result.failures.size, result.failures.first().kind))
+            }
+            afterMutation()
+        }
+    }
+
+    // ---------- 详情 ----------
+
+    fun showDetailsSelected() {
+        val entry = selectedEntries().singleOrNull() ?: return
+        showDetails(entry)
+    }
+
+    fun showDetails(entry: FileEntry) {
+        detailsJob?.cancel()
+        _state.update { it.copy(overlay = Overlay.Details(entry = entry, loading = true)) }
+        detailsJob = viewModelScope.launch {
+            try {
+                val info = container.fileSystem.measure(entry.path)
+                _state.update { s ->
+                    val o = s.overlay
+                    if (o is Overlay.Details && o.entry.path == entry.path) {
+                        s.copy(overlay = o.copy(size = info, loading = false, error = null))
+                    } else {
+                        s
+                    }
+                }
+            } catch (e: FileOpException) {
+                _state.update { s ->
+                    val o = s.overlay
+                    if (o is Overlay.Details && o.entry.path == entry.path) {
+                        s.copy(overlay = o.copy(loading = false, error = e.kind))
+                    } else {
+                        s
+                    }
+                }
+            } catch (_: Exception) {
+                _state.update { s ->
+                    val o = s.overlay
+                    if (o is Overlay.Details && o.entry.path == entry.path) {
+                        s.copy(overlay = o.copy(loading = false, error = ErrorKind.IO_ERROR))
+                    } else {
+                        s
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- 变更后刷新 ----------
+
+    private fun afterMutation() {
+        refreshStats()
+        indexStale = true
+        val s = _state.value
+        when (val route = s.route) {
+            is Route.Browser -> {
+                // 首页/分类的索引保持「过期」标记，等用户回到对应页面时再后台重扫
+                loadBrowser(route.dir)
+            }
+            is Route.Category -> ensureIndex()
+            Route.Search -> {
+                val query = s.search.query
+                if (query.isNotBlank()) {
+                    searchJob?.cancel()
+                    searchJob = viewModelScope.launch { runSearch(query) }
+                }
+            }
+            Route.Home -> ensureIndex()
+        }
+    }
+
+    override fun onCleared() {
+        cancelOperation = true
+        super.onCleared()
+    }
+
+    companion object {
+        const val ROOT_LABEL = "内部存储"
+        const val SEARCH_DEBOUNCE_MS = 250L
+
+        fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
+            initializer { FilesViewModel(container) }
+        }
+    }
+}
