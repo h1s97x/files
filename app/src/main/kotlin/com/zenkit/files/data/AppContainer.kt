@@ -1,0 +1,17 @@
+package com.zenkit.files.data
+
+import android.content.Context
+import com.zenkit.files.domain.FileManager
+import com.zenkit.files.domain.FileSystem
+import com.zenkit.files.domain.StorageScanner
+
+class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
+
+    val storageRoot: String = StorageAccess.storageRoot()
+    val fileSystem: FileSystem = LocalFileSystem()
+    val fileManager: FileManager = FileManager(fileSystem)
+    val scanner: StorageScanner = StorageScanner(fileSystem)
+
+    fun hasAccess(): Boolean = StorageAccess.hasAccess(appContext)
+}
