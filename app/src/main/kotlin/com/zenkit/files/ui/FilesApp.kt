@@ -2,11 +2,22 @@ package com.zenkit.files.ui
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -19,6 +30,21 @@ import com.zenkit.files.ui.components.DetailsDialog
 import com.zenkit.files.ui.components.NameInputDialog
 import com.zenkit.files.ui.components.OperationDialog
 import com.zenkit.files.ui.components.labelRes
+
+private enum class ScreenKind { Home, Browser, Category, Search }
+
+private data class ScreenKey(
+    val kind: ScreenKind,
+    val category: com.zenkit.files.domain.HomeCategory?,
+    val depth: Int,
+)
+
+private fun Route.screenKey(depth: Int): ScreenKey = when (this) {
+    Route.Home -> ScreenKey(ScreenKind.Home, null, depth)
+    is Route.Browser -> ScreenKey(ScreenKind.Browser, null, depth)
+    is Route.Category -> ScreenKey(ScreenKind.Category, category, depth)
+    Route.Search -> ScreenKey(ScreenKind.Search, null, depth)
+}
 
 @Composable
 fun FilesApp(
@@ -50,39 +76,80 @@ fun FilesApp(
         }
     }
 
-    when {
-        !state.hasAccess -> PermissionScreen(
-            usesLegacyPermission = StorageAccess.requiresRuntimePermission(),
-            onRequestAccess = onRequestAccess,
-            onOpenSettings = onOpenSettings,
-            onRecheck = { viewModel.refreshAccess() },
-        )
-
-        else -> when (val route = state.route) {
-            Route.Home -> HomeScreen(
-                state = state,
-                snackbarHostState = snackbarHostState,
-                viewModel = viewModel,
+    AnimatedContent(
+        targetState = state.hasAccess,
+        transitionSpec = {
+            fadeIn(tween(durationMillis = 280)) togetherWith fadeOut(tween(durationMillis = 180))
+        },
+        label = "accessTransition",
+    ) { hasAccess ->
+        if (!hasAccess) {
+            PermissionScreen(
+                usesLegacyPermission = StorageAccess.requiresRuntimePermission(),
+                onRequestAccess = onRequestAccess,
+                onOpenSettings = onOpenSettings,
+                onRecheck = { viewModel.refreshAccess() },
             )
+        } else {
+            Box(modifier = Modifier.fillMaxSize()) {
+                val depth = state.backStack.size
+                AnimatedContent(
+                    targetState = state.route.screenKey(depth),
+                    transitionSpec = {
+                        val forward = targetState.depth >= initialState.depth
+                        if (forward) {
+                            (
+                                slideInHorizontally(
+                                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                                ) { it / 5 } +
+                                    fadeIn(tween(durationMillis = 240))
+                                ) togetherWith (
+                                fadeOut(tween(durationMillis = 140)) +
+                                    slideOutHorizontally(tween(durationMillis = 240)) { -it / 10 }
+                                )
+                        } else {
+                            (
+                                slideInHorizontally(
+                                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                                ) { -it / 10 } +
+                                    fadeIn(tween(durationMillis = 240))
+                                ) togetherWith (
+                                fadeOut(tween(durationMillis = 140)) +
+                                    slideOutHorizontally(tween(durationMillis = 240)) { it / 5 }
+                                )
+                        }
+                    },
+                    contentKey = { it.kind to it.category },
+                    label = "routeTransition",
+                ) { key ->
+                    when (key.kind) {
+                        ScreenKind.Home -> HomeScreen(
+                            state = state,
+                            snackbarHostState = snackbarHostState,
+                            viewModel = viewModel,
+                        )
 
-            is Route.Browser -> BrowserScreen(
-                state = state,
-                snackbarHostState = snackbarHostState,
-                viewModel = viewModel,
-            )
+                        ScreenKind.Browser -> BrowserScreen(
+                            state = state,
+                            snackbarHostState = snackbarHostState,
+                            viewModel = viewModel,
+                        )
 
-            is Route.Category -> CategoryScreen(
-                category = route.category,
-                state = state,
-                snackbarHostState = snackbarHostState,
-                viewModel = viewModel,
-            )
+                        ScreenKind.Category -> CategoryScreen(
+                            category = key.category ?: com.zenkit.files.domain.HomeCategory.entries.first(),
+                            state = state,
+                            snackbarHostState = snackbarHostState,
+                            viewModel = viewModel,
+                        )
 
-            Route.Search -> SearchScreen(
-                state = state,
-                snackbarHostState = snackbarHostState,
-                viewModel = viewModel,
-            )
+                        ScreenKind.Search -> SearchScreen(
+                            state = state,
+                            snackbarHostState = snackbarHostState,
+                            viewModel = viewModel,
+                        )
+                    }
+                }
+            }
         }
     }
 
