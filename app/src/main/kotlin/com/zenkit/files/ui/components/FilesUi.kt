@@ -1070,9 +1070,17 @@ fun SelectionBar(
         ) {
             SelectionAction(R.string.selection_copy, FilesIconKind.Copy, palette.text, palette.surfaceAlt, onCopy)
             SelectionAction(R.string.selection_cut, FilesIconKind.Cut, palette.text, palette.surfaceAlt, onCut)
-            if (single) {
-                SelectionAction(R.string.selection_rename, FilesIconKind.Edit, palette.text, palette.surfaceAlt, onRename)
-                SelectionAction(R.string.selection_details, FilesIconKind.Info, palette.text, palette.surfaceAlt, onDetails)
+            AnimatedVisibility(
+                visible = single,
+                enter = fadeIn(tween(durationMillis = 160)) +
+                    expandHorizontally(tween(durationMillis = 220), expandFrom = Alignment.Start),
+                exit = fadeOut(tween(durationMillis = 120)) +
+                    shrinkHorizontally(tween(durationMillis = 180), shrinkTowards = Alignment.Start),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SelectionAction(R.string.selection_rename, FilesIconKind.Edit, palette.text, palette.surfaceAlt, onRename)
+                    SelectionAction(R.string.selection_details, FilesIconKind.Info, palette.text, palette.surfaceAlt, onDetails)
+                }
             }
             SelectionAction(R.string.selection_delete, FilesIconKind.Trash, palette.danger, palette.dangerSoft, onDelete)
         }
