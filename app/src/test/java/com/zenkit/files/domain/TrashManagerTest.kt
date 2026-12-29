@@ -164,6 +164,28 @@ class TrashManagerTest {
         assertFalse(fs.exists("/storage/trash/b_$batch"))
     }
 
+    private class FlakyBatchStatFs(private val delegate: FakeFileSystem) : FileSystem by delegate {
+        override suspend fun stat(path: String): FileEntry? {
+            if (PathUtils.nameOf(path).startsWith("b_")) throw IllegalStateException("probe failed")
+            return delegate.stat(path)
+        }
+    }
+
+    @Test
+    fun batchIdProbeFailureDoesNotAbortDelete() = runBlocking {
+        val base = FakeFileSystem()
+            .dir("/storage")
+            .dir("/app/trash")
+            .file("/storage/a.txt")
+        val manager = TrashManager(FlakyBatchStatFs(base), "/app/trash", MemStore()) { 1000L }
+
+        val result = manager.moveToTrash(listOf("/storage/a.txt"))
+        assertEquals(1, result.moved)
+        assertTrue(result.failures.isEmpty())
+        assertEquals(1, manager.list().size)
+        assertFalse(base.exists("/storage/a.txt"))
+    }
+
     @Test
     fun codecRoundTripAndIgnoresBadLines() {
         val items = listOf(

@@ -274,10 +274,17 @@ class TrashManager(
         val base = now().toString()
         var candidate = base
         var suffix = 1
-        while (existing.any { it.batchId == candidate } || fs.stat(batchDir(candidate)) != null) {
+        while (existing.any { it.batchId == candidate } || batchDirExists(candidate)) {
             candidate = "${base}_${suffix++}"
         }
         return candidate
+    }
+
+    /** 探测批次目录是否已存在；探测失败按「不存在」处理，避免异常中断整批删除。 */
+    private suspend fun batchDirExists(batchId: String): Boolean = try {
+        fs.stat(batchDir(batchId)) != null
+    } catch (_: Exception) {
+        false
     }
 
     /** 超过 [MAX_ENTRIES] 时优先清理最旧的条目；删除失败的保留在清单中。 */
