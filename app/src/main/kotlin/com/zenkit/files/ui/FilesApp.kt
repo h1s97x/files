@@ -161,6 +161,7 @@ fun FilesApp(
             issue = overlay.issue,
             onConfirm = viewModel::submitName,
             onDismiss = viewModel::dismissOverlay,
+            onNameChanged = viewModel::clearNameIssue,
         )
 
         is Overlay.Rename -> NameInputDialog(
@@ -170,6 +171,7 @@ fun FilesApp(
             issue = overlay.issue,
             onConfirm = viewModel::submitName,
             onDismiss = viewModel::dismissOverlay,
+            onNameChanged = viewModel::clearNameIssue,
         )
 
         is Overlay.DeleteConfirm -> DeleteConfirmDialog(

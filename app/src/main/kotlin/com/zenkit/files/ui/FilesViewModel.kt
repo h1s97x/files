@@ -701,6 +701,17 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
         _state.update { it.copy(overlay = null) }
     }
 
+    /** 用户修改输入内容后清除上一次的名称校验错误提示。 */
+    fun clearNameIssue() {
+        _state.update { s ->
+            when (val overlay = s.overlay) {
+                is Overlay.NewFolder -> if (overlay.issue != null) s.copy(overlay = overlay.copy(issue = null)) else s
+                is Overlay.Rename -> if (overlay.issue != null) s.copy(overlay = overlay.copy(issue = null)) else s
+                else -> s
+            }
+        }
+    }
+
     fun submitName(rawName: String) {
         when (val overlay = _state.value.overlay) {
             is Overlay.NewFolder -> submitNewFolder(overlay, rawName)
