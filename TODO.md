@@ -1,6 +1,6 @@
 # TODO — ZenKit Files
 
-> 当前版本：**0.0.1**（versionCode 1）；单测 90 个全部通过；debug APK 11,525,478 字节（`app/build/outputs/apk/debug/app-debug.apk`）。
+> 当前版本：**0.0.1**（versionCode 1）；单测 100 个全部通过；debug APK 11,090,746 字节（`app/build/outputs/apk/debug/app-debug.apk`）。
 > 最近一次更新：2026-12-29。
 
 ## 已完成（0.2.1 本轮）
@@ -22,6 +22,7 @@
 - [x] 压缩包查看 / 解压：点击 ZIP 弹出条目列表，校验并跳过 Zip Slip / 绝对路径等不安全条目，可一键解压到当前目录并自动生成不重名文件夹；新增 `ZipArchiveTest` 4 个单测，单测 83 通过、assembleDebug 成功。
 - [x] 回收站 / 撤销删除：删除移入应用私有回收站（保留 7 天、最多 200 条，启动清理过期项），Snackbar 提供「撤销」按批次恢复（重名自动改名）；新增 `TrashManagerTest` 6 个单测，单测 89 通过、assembleDebug 成功。
 - [x] 回收站页面：首页已删除项入口卡片、回收站页（原路径 / 删除时间）、单项恢复 / 恢复全部 / 二次确认清空；补充 1 个单测，单测 90 通过、assembleDebug 成功。
+- [x] ViewModel 状态机单测：抽出 `AppDependencies` 接口，引入 `kotlinx-coroutines-test` 1.11.0，新增 `FilesViewModelTest` 10 个用例，单测 100 通过、assembleDebug 成功。
 
 ## 未在 0.2.1 最终构建上验证（待统一验收补测）
 
@@ -42,7 +43,7 @@
 ## 已知限制
 
 - 访问方式为 `MANAGE_EXTERNAL_STORAGE` 直接访问共享存储（非 SAF），上架需说明用途。
-- 单测覆盖 `domain/` 与 `data/LocalFileSystem`（90 个），无 ViewModel / Compose UI 自动化测试。
+- 单测覆盖 `domain/`、`data/LocalFileSystem` 与 `FilesViewModel` 状态机（100 个），无 Compose UI 自动化测试。
 - 全盘索引为内存扫描：最多 30,000 个文件、搜索最多返回 200 条，超出截断提示；跳过隐藏目录与根目录 `Android`。
 - 分类为扩展名启发式；下载分类包含 `Download` / `Downloads` 内所有文件（可能与安装包等重复计数）。
 - 回收站仅保留 7 天 / 200 条（应用私有目录），卸载或清除数据即丢失；无跨存储（SD 卡 / U 盘）；无内置预览；无 CI。
@@ -50,5 +51,5 @@
 ## 后续版本候选
 
 - [ ] SD 卡 / U 盘跨存储操作（需真机实测与多存储卷权限，暂无法纯代码完成）
-- [ ] ViewModel 状态机单测 / Compose UI 测试（需引入协程测试与 UI 测试依赖）
+- [ ] Compose UI 测试（离线缓存缺少 Robolectric 的 `android-all` 运行时，已缓存的 `ui-test` 1.13.0 与项目 Compose 1.7.8 不匹配，暂无法离线跑通）
 - [ ] 第三方应用打开 / APK 安装的真机实测与单测补跑
