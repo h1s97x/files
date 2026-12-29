@@ -10,6 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -297,8 +299,10 @@ private fun darkFilesColorScheme(p: FilesPalette) = darkColorScheme(
 @Composable
 fun FilesTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    fontScale: Float = 1f,
     content: @Composable () -> Unit,
 ) {
+    val density = LocalDensity.current
     ZenKitTheme(darkTheme = darkTheme) {
         val palette = if (darkTheme) darkFilesPalette() else lightFilesPalette()
         val scheme = if (darkTheme) darkFilesColorScheme(palette) else lightFilesColorScheme(palette)
@@ -307,6 +311,7 @@ fun FilesTheme(
             typography = FilesTypography,
         ) {
             CompositionLocalProvider(
+                LocalDensity provides Density(density.density, density.fontScale * fontScale),
                 LocalFilesPalette provides palette,
                 content = content,
             )

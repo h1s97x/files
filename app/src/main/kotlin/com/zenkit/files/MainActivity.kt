@@ -8,6 +8,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zenkit.files.data.StorageAccess
 import com.zenkit.files.ui.FilesApp
 import com.zenkit.files.ui.FilesViewModel
@@ -29,7 +31,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            FilesTheme(darkTheme = isSystemInDarkTheme()) {
+            val appearance by viewModel.appearance.collectAsStateWithLifecycle()
+            FilesTheme(
+                darkTheme = appearance.isDark(isSystemInDarkTheme()),
+                fontScale = appearance.fontScale.scale,
+            ) {
                 FilesApp(
                     viewModel = viewModel,
                     onRequestAccess = {

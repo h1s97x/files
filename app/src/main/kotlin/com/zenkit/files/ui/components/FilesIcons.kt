@@ -47,6 +47,7 @@ enum class FilesIconKind {
     File,
     Warning,
     Shield,
+    Settings,
 }
 
 @Composable
@@ -430,6 +431,14 @@ fun FilesIcon(
                     lineTo(15.5f * scale, 9.8f * scale)
                 }
                 drawPath(check, tint, style = lineStyle)
+            }
+
+            FilesIconKind.Settings -> {
+                // 两条滑块：表示外观 / 偏好设置
+                line(4f, 8f, 20f, 8f)
+                drawCircle(tint, 2.6f * scale, pt(9f, 8f))
+                line(4f, 16f, 20f, 16f)
+                drawCircle(tint, 2.6f * scale, pt(15f, 16f))
             }
         }
     }

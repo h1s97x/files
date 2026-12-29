@@ -93,6 +93,12 @@ fun HomeScreen(
                             .staggeredEntrance(0, stepMillis = 0),
                     )
                     HeaderIconButton(
+                        icon = FilesIconKind.Settings,
+                        contentDescription = stringResource(R.string.home_appearance),
+                        onClick = { viewModel.openAppearance() },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    HeaderIconButton(
                         icon = FilesIconKind.Search,
                         contentDescription = stringResource(R.string.home_search),
                         onClick = { viewModel.openSearch() },

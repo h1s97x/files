@@ -93,7 +93,9 @@ import com.zenkit.files.domain.FileEntry
 import com.zenkit.files.domain.FileKind
 import com.zenkit.files.domain.FileSizeFormat
 import com.zenkit.files.domain.FileTimeFormat
+import com.zenkit.files.domain.FontScaleOption
 import com.zenkit.files.domain.HomeCategory
+import com.zenkit.files.domain.ThemeMode
 import com.zenkit.files.domain.NameError
 import com.zenkit.files.domain.PathUtils
 import com.zenkit.files.domain.SortField
@@ -1285,6 +1287,143 @@ private fun SortPill(
             color = foreground,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
+        )
+    }
+}
+
+@StringRes
+fun ThemeMode.labelRes(): Int = when (this) {
+    ThemeMode.SYSTEM -> R.string.appearance_theme_system
+    ThemeMode.LIGHT -> R.string.appearance_theme_light
+    ThemeMode.DARK -> R.string.appearance_theme_dark
+}
+
+@StringRes
+fun FontScaleOption.labelRes(): Int = when (this) {
+    FontScaleOption.SMALL -> R.string.appearance_font_small
+    FontScaleOption.STANDARD -> R.string.appearance_font_standard
+    FontScaleOption.LARGE -> R.string.appearance_font_large
+    FontScaleOption.EXTRA_LARGE -> R.string.appearance_font_xlarge
+}
+
+// ---------- 外观设置 ----------
+
+@Composable
+fun AppearanceDialog(
+    themeMode: ThemeMode,
+    fontScale: FontScaleOption,
+    onSelectTheme: (ThemeMode) -> Unit,
+    onSelectFontScale: (FontScaleOption) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalFilesPalette.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = stringResource(R.string.appearance_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = palette.text,
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.appearance_theme_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.muted,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ThemeMode.entries.forEach { mode ->
+                        AppearancePill(
+                            label = stringResource(mode.labelRes()),
+                            selected = mode == themeMode,
+                            onClick = { onSelectTheme(mode) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = stringResource(R.string.appearance_font_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.muted,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FontScaleOption.entries.forEach { option ->
+                        AppearancePill(
+                            label = stringResource(option.labelRes()),
+                            selected = option == fontScale,
+                            onClick = { onSelectFontScale(option) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
+            ) {
+                Text(text = stringResource(R.string.appearance_close), fontWeight = FontWeight.SemiBold)
+            }
+        },
+        containerColor = palette.surface,
+        titleContentColor = palette.text,
+        textContentColor = palette.body,
+    )
+}
+
+@Composable
+private fun AppearancePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalFilesPalette.current
+    val background by animateColorAsState(
+        targetValue = if (selected) palette.accent else palette.surfaceAlt,
+        animationSpec = tween(durationMillis = 180),
+        label = "appearancePillBg",
+    )
+    val foreground by animateColorAsState(
+        targetValue = if (selected) palette.onAccent else palette.body,
+        animationSpec = tween(durationMillis = 180),
+        label = "appearancePillFg",
+    )
+    Box(
+        modifier = modifier
+            .heightIn(min = 40.dp)
+            .clip(FilesShapes.Pill)
+            .background(background)
+            .semantics { this.selected = selected }
+            .pressClickable(role = Role.RadioButton, pressedScale = 0.95f, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = foreground,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

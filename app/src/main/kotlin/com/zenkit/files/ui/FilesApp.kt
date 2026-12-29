@@ -25,6 +25,7 @@ import com.zenkit.files.R
 import com.zenkit.files.data.StorageAccess
 import com.zenkit.files.domain.ClipboardMode
 import com.zenkit.files.domain.ErrorKind
+import com.zenkit.files.ui.components.AppearanceDialog
 import com.zenkit.files.ui.components.DeleteConfirmDialog
 import com.zenkit.files.ui.components.DetailsDialog
 import com.zenkit.files.ui.components.NameInputDialog
@@ -54,6 +55,7 @@ fun FilesApp(
     onOpenSettings: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val appearance by viewModel.appearance.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
 
@@ -198,6 +200,14 @@ fun FilesApp(
                 com.zenkit.files.domain.FileKind.ARCHIVE -> stringResource(R.string.details_open_archive)
                 else -> stringResource(R.string.details_open_with)
             },
+        )
+
+        Overlay.Appearance -> AppearanceDialog(
+            themeMode = appearance.themeMode,
+            fontScale = appearance.fontScale,
+            onSelectTheme = viewModel::setThemeMode,
+            onSelectFontScale = viewModel::setFontScale,
+            onDismiss = viewModel::dismissOverlay,
         )
 
         null -> Unit

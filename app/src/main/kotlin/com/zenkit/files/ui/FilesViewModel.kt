@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.zenkit.files.data.AppContainer
 import com.zenkit.files.data.OpenResult
+import com.zenkit.files.domain.AppearanceSettings
 import com.zenkit.files.domain.CategoryAnalyzer
 import com.zenkit.files.domain.CategorySummary
 import com.zenkit.files.domain.ClipboardMode
@@ -18,6 +19,7 @@ import com.zenkit.files.domain.FileKind
 import com.zenkit.files.domain.FileOpException
 import com.zenkit.files.domain.FileSearch
 import com.zenkit.files.domain.FileSorter
+import com.zenkit.files.domain.FontScaleOption
 import com.zenkit.files.domain.HomeCategory
 import com.zenkit.files.domain.NameError
 import com.zenkit.files.domain.PathCrumb
@@ -27,6 +29,7 @@ import com.zenkit.files.domain.SortSpec
 import com.zenkit.files.domain.StorageIndex
 import com.zenkit.files.domain.StorageScanner
 import com.zenkit.files.domain.StorageStats
+import com.zenkit.files.domain.ThemeMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -64,6 +67,8 @@ sealed interface Overlay {
         val loading: Boolean = false,
         val error: ErrorKind? = null,
     ) : Overlay
+
+    data object Appearance : Overlay
 }
 
 sealed interface UiEvent {
@@ -165,6 +170,9 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
 
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 16)
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
+
+    private val _appearance = MutableStateFlow(container.appearanceStore.load())
+    val appearance: StateFlow<AppearanceSettings> = _appearance.asStateFlow()
 
     private var indexCache: StorageIndex? = null
     private var indexValid = false
@@ -313,6 +321,26 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
             OpenResult.InstallPermissionRequired -> _events.tryEmit(UiEvent.InstallPermissionRequired)
             is OpenResult.Failed -> _events.tryEmit(UiEvent.OpenFailed(result.kind))
         }
+    }
+
+    // ---------- 外观设置 ----------
+
+    fun openAppearance() {
+        _state.update { it.copy(overlay = Overlay.Appearance) }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        updateAppearance(_appearance.value.copy(themeMode = mode))
+    }
+
+    fun setFontScale(option: FontScaleOption) {
+        updateAppearance(_appearance.value.copy(fontScale = option))
+    }
+
+    private fun updateAppearance(settings: AppearanceSettings) {
+        if (settings == _appearance.value) return
+        _appearance.value = settings
+        container.appearanceStore.save(settings)
     }
 
     // ---------- 导航 ----------
