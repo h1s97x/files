@@ -157,7 +157,7 @@ fun PermissionScreen(
             Text(
                 text = stringResource(R.string.permission_recheck),
                 style = MaterialTheme.typography.labelLarge,
-                color = palette.accent,
+                color = palette.accentText,
                 modifier = Modifier
                     .staggeredEntrance(7)
                     .clip(FilesShapes.Pill)

@@ -395,7 +395,7 @@ fun BrowserScreen(
                         Text(
                             text = stringResource(R.string.browser_search_cancel),
                             style = MaterialTheme.typography.labelLarge,
-                            color = palette.accent,
+                            color = palette.accentText,
                             modifier = Modifier
                                 .clip(FilesShapes.Pill)
                                 .pressClickable(role = Role.Button, pressedScale = 0.92f, onClick = { viewModel.toggleBrowserSearch() })

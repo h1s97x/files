@@ -664,7 +664,7 @@ fun NameInputDialog(
         confirmButton = {
             TextButton(
                 onClick = { onConfirm(text) },
-                colors = ButtonDefaults.textButtonColors(contentColor = palette.accent),
+                colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
             ) {
                 Text(text = confirmLabel, fontWeight = FontWeight.SemiBold)
             }
@@ -811,7 +811,7 @@ fun DetailsDialog(
         confirmButton = {
             TextButton(
                 onClick = onDismiss,
-                colors = ButtonDefaults.textButtonColors(contentColor = palette.accent),
+                colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
             ) {
                 Text(text = stringResource(R.string.details_close), fontWeight = FontWeight.SemiBold)
             }
@@ -885,7 +885,7 @@ fun OperationDialog(
                 Text(
                     text = "${(fraction * 100).roundToInt()}%",
                     style = MaterialTheme.typography.titleSmall,
-                    color = palette.accent,
+                    color = palette.accentText,
                 )
             }
         },
@@ -1512,7 +1512,7 @@ fun FilesSnackbarHost(
             shape = RoundedCornerShape(18.dp),
             containerColor = palette.snackbar,
             contentColor = palette.onSnackbar,
-            actionColor = palette.accent,
+            actionColor = palette.snackbarAction,
         )
     }
 }
