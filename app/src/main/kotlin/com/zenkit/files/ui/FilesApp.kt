@@ -220,4 +220,5 @@ private fun UiEvent.message(context: Context): String = when (this) {
         context.getString(R.string.event_cut, count)
     }
     UiEvent.ClipboardCleared -> context.getString(R.string.event_clipboard_cleared)
+    is UiEvent.LoadFailed -> context.getString(R.string.event_load_failed, context.getString(kind.labelRes()))
 }

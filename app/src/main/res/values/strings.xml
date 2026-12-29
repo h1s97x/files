@@ -171,6 +171,7 @@
     <string name="event_copied">已复制 %1$d 项到剪贴板</string>
     <string name="event_cut">已剪切 %1$d 项到剪贴板</string>
     <string name="event_clipboard_cleared">已清空剪贴板</string>
+    <string name="event_load_failed">刷新失败：%1$s</string>
 
     <!-- 分类 -->
     <string name="category_loading">正在整理分类…</string>

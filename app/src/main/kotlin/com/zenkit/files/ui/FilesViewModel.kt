@@ -78,6 +78,7 @@ sealed interface UiEvent {
     ) : UiEvent
     data class ClipboardSet(val mode: ClipboardMode, val count: Int) : UiEvent
     data object ClipboardCleared : UiEvent
+    data class LoadFailed(val kind: ErrorKind) : UiEvent
 }
 
 data class HomeUiState(
@@ -335,14 +336,21 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
     private fun loadBrowser(dir: String) {
         val normalized = PathUtils.normalize(dir)
         browserJob?.cancel()
+        var keepListOnFailure = false
         _state.update { s ->
-            s.copy(
-                browser = BrowserUiState(
+            val sameDir = s.route == Route.Browser(normalized) && s.browser.dir == normalized
+            val browser = if (sameDir) {
+                // 同一目录刷新或变更后重载：保留列表、搜索词与搜索态，避免闪白与滚动位置跳动
+                keepListOnFailure = s.browser.entries.isNotEmpty()
+                s.browser.copy(loading = true, error = null)
+            } else {
+                BrowserUiState(
                     dir = normalized,
                     crumbs = PathUtils.breadcrumbs(container.storageRoot, normalized, ROOT_LABEL),
                     loading = true,
-                ),
-            )
+                )
+            }
+            s.copy(browser = browser)
         }
         browserJob = viewModelScope.launch {
             try {
@@ -362,23 +370,27 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
                     }
                 }
             } catch (e: FileOpException) {
-                _state.update { s ->
-                    if (s.route == Route.Browser(normalized)) {
-                        s.copy(browser = s.browser.copy(loading = false, error = e.kind))
-                    } else {
-                        s
-                    }
-                }
+                onBrowserFailure(normalized, e.kind, keepListOnFailure)
             } catch (_: Exception) {
-                _state.update { s ->
-                    if (s.route == Route.Browser(normalized)) {
-                        s.copy(browser = s.browser.copy(loading = false, error = ErrorKind.IO_ERROR))
-                    } else {
-                        s
-                    }
-                }
+                onBrowserFailure(normalized, ErrorKind.IO_ERROR, keepListOnFailure)
             }
         }
+    }
+
+    private fun onBrowserFailure(dir: String, kind: ErrorKind, keepList: Boolean) {
+        var notify = false
+        _state.update { s ->
+            if (s.route != Route.Browser(dir)) {
+                s
+            } else if (keepList && s.browser.entries.isNotEmpty()) {
+                // 已有可见列表时静默保留旧内容，用 Snackbar 提示刷新失败
+                notify = true
+                s.copy(browser = s.browser.copy(loading = false))
+            } else {
+                s.copy(browser = s.browser.copy(loading = false, error = kind))
+            }
+        }
+        if (notify) _events.tryEmit(UiEvent.LoadFailed(kind))
     }
 
     fun refreshBrowser() {
