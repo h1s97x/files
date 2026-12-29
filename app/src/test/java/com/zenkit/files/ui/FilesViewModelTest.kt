@@ -17,6 +17,9 @@ import com.zenkit.files.domain.HomeCategory
 import com.zenkit.files.domain.NameError
 import com.zenkit.files.domain.RecentFile
 import com.zenkit.files.domain.SizeInfo
+import com.zenkit.files.domain.SortField
+import com.zenkit.files.domain.SortOrder
+import com.zenkit.files.domain.SortSpec
 import com.zenkit.files.domain.StorageScanner
 import com.zenkit.files.domain.ThemeMode
 import com.zenkit.files.domain.TrashItem
@@ -672,5 +675,141 @@ class FilesViewModelTest {
         assertTrue(h.fs.exists("/storage/docs/a.txt"))
         assertNull(h.vm.state.value.clipboard)
         assertNull(h.vm.state.value.operation)
+    }
+
+    @Test
+    fun openEntryHandlesOpenerResultsAndMissingRecent() = vmTest { h ->
+        advanceUntilIdle()
+        h.vm.openRoot()
+        advanceUntilIdle()
+        val doc = assertNotNull(h.fs.entry("/storage/a.txt"))
+
+        h.deps.opener.result = OpenResult.NoHandler
+        h.vm.openEntry(doc)
+        assertTrue(h.events.contains(UiEvent.NoHandler))
+        assertTrue(h.vm.state.value.recent.isEmpty())
+
+        h.deps.opener.result = OpenResult.Failed(ErrorKind.PERMISSION_DENIED)
+        h.vm.openEntry(doc)
+        assertTrue(h.events.contains(UiEvent.OpenFailed(ErrorKind.PERMISSION_DENIED)))
+
+        h.deps.opener.result = OpenResult.Opened
+        h.vm.openEntry(doc)
+        assertEquals("/storage/a.txt", h.vm.state.value.recent.firstOrNull()?.path)
+        assertEquals(listOf("/storage/a.txt"), h.deps.recentFilesStore.items.map { it.path })
+
+        // APK 安装授权跳转同样记录最近打开
+        h.fs.file("/storage/app.apk")
+        h.deps.opener.result = OpenResult.InstallPermissionRequired
+        h.vm.openEntry(assertNotNull(h.fs.entry("/storage/app.apk")))
+        assertTrue(h.events.contains(UiEvent.InstallPermissionRequired))
+        assertEquals("/storage/app.apk", h.vm.state.value.recent.firstOrNull()?.path)
+
+        // 最近文件已失效时移除记录并提示 NOT_FOUND
+        h.vm.openRecent(RecentFile("/storage/gone.txt", "gone.txt", 1L))
+        assertTrue(h.events.contains(UiEvent.OpenFailed(ErrorKind.NOT_FOUND)))
+        assertTrue(h.vm.state.value.recent.none { it.path == "/storage/gone.txt" })
+        assertTrue(h.deps.recentFilesStore.items.none { it.path == "/storage/gone.txt" })
+
+        h.vm.clearRecent()
+        assertTrue(h.vm.state.value.recent.isEmpty())
+        assertTrue(h.deps.recentFilesStore.items.isEmpty())
+    }
+
+    @Test
+    fun browserSearchToggleAndSortState() = vmTest { h ->
+        advanceUntilIdle()
+        h.vm.openRoot()
+        advanceUntilIdle()
+
+        h.vm.setBrowserQuery("a")
+        h.vm.toggleBrowserSearch()
+        assertTrue(h.vm.state.value.browser.searchMode)
+        assertEquals("a", h.vm.state.value.browser.query)
+
+        h.vm.toggleBrowserSearch()
+        assertFalse(h.vm.state.value.browser.searchMode)
+        assertEquals("", h.vm.state.value.browser.query)
+
+        h.vm.setBrowserQuery("x")
+        h.vm.clearBrowserQuery()
+        assertEquals("", h.vm.state.value.browser.query)
+
+        h.vm.setSort(SortSpec(SortField.TIME, SortOrder.DESC))
+        assertEquals(SortSpec(SortField.TIME, SortOrder.DESC), h.vm.state.value.sort)
+    }
+
+    @Test
+    fun deletePartialFailureEmitsPartialAndUndoRestoresMoved() = vmTest { h ->
+        advanceUntilIdle()
+        h.vm.openRoot()
+        advanceUntilIdle()
+        h.fs.failMove["/storage/b.txt"] = ErrorKind.PERMISSION_DENIED
+        h.vm.toggleSelect("/storage/a.txt")
+        h.vm.toggleSelect("/storage/b.txt")
+        h.vm.requestDeleteSelected()
+        assertIs<Overlay.DeleteConfirm>(h.vm.state.value.overlay)
+
+        h.vm.confirmDelete()
+        awaitUntil { h.events.any { it is UiEvent.DeletePartial } }
+        val partial = h.events.filterIsInstance<UiEvent.DeletePartial>().single()
+        assertEquals(1, partial.succeeded)
+        assertEquals(1, partial.failed)
+        assertEquals(ErrorKind.PERMISSION_DENIED, partial.firstError)
+        val batchId = assertNotNull(partial.batchId)
+        advanceUntilIdle()
+        assertFalse(h.fs.exists("/storage/a.txt"))
+        assertTrue(h.fs.exists("/storage/b.txt"))
+        assertFalse(h.vm.state.value.selecting)
+        assertTrue(h.vm.state.value.selected.isEmpty())
+
+        h.vm.undoDelete(batchId)
+        awaitUntil { h.events.any { it is UiEvent.RestoreFinished } }
+        advanceUntilIdle()
+        assertTrue(h.fs.exists("/storage/a.txt"))
+        assertEquals(0, h.vm.state.value.trashCount)
+    }
+
+    @Test
+    fun clearTrashWithoutItemsIsIgnored() = vmTest { h ->
+        advanceUntilIdle()
+        h.vm.openTrash()
+        awaitUntil { h.vm.state.value.route == Route.Trash && !h.vm.state.value.trash.loading }
+        assertTrue(h.vm.state.value.trash.items.isEmpty())
+        h.vm.requestClearTrash()
+        assertNull(h.vm.state.value.overlay)
+        h.vm.confirmClearTrash()
+        advanceUntilIdle()
+        assertTrue(h.events.none { it is UiEvent.TrashCleared })
+    }
+
+    @Test
+    fun extractArchiveCreatesUniqueFolderAndEmitsSummary() = vmTest { h ->
+        advanceUntilIdle()
+        val dir = java.nio.file.Files.createTempDirectory("zenkit-extract").toFile()
+        try {
+            val zip = java.io.File(dir, "bundle.zip")
+            java.util.zip.ZipOutputStream(zip.outputStream()).use { out ->
+                out.putNextEntry(java.util.zip.ZipEntry("a.txt"))
+                out.write("hello".toByteArray())
+                out.closeEntry()
+            }
+            java.io.File(dir, "bundle").mkdirs()
+            h.vm.openArchive(FileEntry(zip.absolutePath, zip.name, isDirectory = false))
+            awaitUntil {
+                val overlay = h.vm.state.value.overlay
+                overlay is Overlay.Archive && !overlay.loading && overlay.listing != null
+            }
+            h.vm.extractArchive()
+            awaitUntil { h.events.any { it is UiEvent.Extracted } }
+            val extracted = h.events.filterIsInstance<UiEvent.Extracted>().single()
+            assertEquals("bundle (1)", extracted.folderName)
+            assertEquals(1, extracted.summary.extractedFiles)
+            assertTrue(java.io.File(dir, "bundle (1)/a.txt").exists())
+            assertNull(h.vm.state.value.overlay)
+            assertNull(h.vm.state.value.operation)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }
