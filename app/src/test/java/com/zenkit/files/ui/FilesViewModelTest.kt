@@ -514,6 +514,34 @@ class FilesViewModelTest {
     }
 
     @Test
+    fun confirmDeleteWaitsWhileOperationRunning() = vmTest(slowCopy = true) { h ->
+        advanceUntilIdle()
+        h.vm.openRoot()
+        advanceUntilIdle()
+        val entry = assertNotNull(h.fs.entry("/storage/a.txt"))
+        h.vm.requestDelete(entry)
+        assertIs<Overlay.DeleteConfirm>(h.vm.state.value.overlay)
+
+        h.vm.copyPaths(listOf("/storage/a.txt", "/storage/b.txt"), ClipboardMode.COPY)
+        h.vm.paste("/storage/docs")
+        runCurrent()
+        h.vm.confirmDelete()
+        // 粘贴进行中：确认框保持打开，文件不被删除
+        assertIs<Overlay.DeleteConfirm>(h.vm.state.value.overlay)
+        assertTrue(h.fs.exists("/storage/a.txt"))
+
+        advanceUntilIdle()
+        awaitUntil { h.events.any { it is UiEvent.PasteFinished } }
+        assertTrue(h.fs.exists("/storage/a.txt"))
+
+        h.vm.confirmDelete()
+        awaitUntil { h.events.any { it is UiEvent.Deleted } }
+        advanceUntilIdle()
+        assertNull(h.vm.state.value.overlay)
+        assertFalse(h.fs.exists("/storage/a.txt"))
+    }
+
+    @Test
     fun repeatedUndoDeleteAndRestoreRunOnce() = vmTest(fs = defaultFs().file("/storage/c.txt")) { h ->
         advanceUntilIdle()
         h.vm.openRoot()

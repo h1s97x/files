@@ -1148,6 +1148,8 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
 
     fun confirmDelete() {
         val overlay = _state.value.overlay as? Overlay.DeleteConfirm ?: return
+        // 已有操作（粘贴 / 恢复 / 清空等）进行中时不关闭确认框，待其结束后用户可再次确认。
+        if (operationJob?.isActive == true) return
         _state.update { it.copy(overlay = null) }
         startDelete(overlay.entries)
     }
