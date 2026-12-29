@@ -14,6 +14,7 @@ class AppContainer(context: Context) {
     val scanner: StorageScanner = StorageScanner(fileSystem)
     val opener: FileOpener = AndroidFileOpener(appContext)
     val appearanceStore: AppearanceStore = SharedPreferencesAppearanceStore(appContext)
+    val recentFilesStore: RecentFilesStore = SharedPreferencesRecentFilesStore(appContext)
 
     fun hasAccess(): Boolean = StorageAccess.hasAccess(appContext)
 }

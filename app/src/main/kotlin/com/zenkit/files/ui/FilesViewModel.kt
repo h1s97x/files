@@ -24,6 +24,8 @@ import com.zenkit.files.domain.HomeCategory
 import com.zenkit.files.domain.NameError
 import com.zenkit.files.domain.PathCrumb
 import com.zenkit.files.domain.PathUtils
+import com.zenkit.files.domain.RecentFile
+import com.zenkit.files.domain.RecentFiles
 import com.zenkit.files.domain.SizeInfo
 import com.zenkit.files.domain.SortSpec
 import com.zenkit.files.domain.StorageIndex
@@ -41,6 +43,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.File
 import kotlin.coroutines.coroutineContext
 
 sealed interface Route {
@@ -159,13 +162,19 @@ data class FilesUiState(
     val selected: Set<String> = emptySet(),
     val overlay: Overlay? = null,
     val operation: OperationUiState? = null,
+    val recent: List<RecentFile> = emptyList(),
 ) {
     val canGoBack: Boolean get() = backStack.size > 1
 }
 
 class FilesViewModel(private val container: AppContainer) : ViewModel() {
 
-    private val _state = MutableStateFlow(FilesUiState(storageRoot = container.storageRoot))
+    private val _state = MutableStateFlow(
+        FilesUiState(
+            storageRoot = container.storageRoot,
+            recent = RecentFiles.pruneExisting(container.recentFilesStore.load()) { File(it).exists() },
+        ),
+    )
     val state: StateFlow<FilesUiState> = _state.asStateFlow()
 
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 16)
@@ -225,6 +234,7 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun refreshHome() {
+        pruneRecent()
         refreshStats()
         ensureIndex(force = true)
     }
@@ -307,7 +317,7 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
 
     private fun openWith(entry: FileEntry) {
         when (val result = container.opener.open(entry)) {
-            OpenResult.Opened -> Unit
+            OpenResult.Opened -> recordRecent(entry)
             OpenResult.NoHandler -> _events.tryEmit(UiEvent.NoHandler)
             OpenResult.InstallPermissionRequired -> _events.tryEmit(UiEvent.InstallPermissionRequired)
             is OpenResult.Failed -> _events.tryEmit(UiEvent.OpenFailed(result.kind))
@@ -316,11 +326,56 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
 
     private fun installApk(entry: FileEntry) {
         when (val result = container.opener.installApk(entry)) {
-            OpenResult.Opened -> Unit
+            OpenResult.Opened -> recordRecent(entry)
             OpenResult.NoHandler -> _events.tryEmit(UiEvent.NoHandler)
-            OpenResult.InstallPermissionRequired -> _events.tryEmit(UiEvent.InstallPermissionRequired)
+            OpenResult.InstallPermissionRequired -> {
+                recordRecent(entry)
+                _events.tryEmit(UiEvent.InstallPermissionRequired)
+            }
             is OpenResult.Failed -> _events.tryEmit(UiEvent.OpenFailed(result.kind))
         }
+    }
+
+    // ---------- 最近打开 ----------
+
+    private fun recordRecent(entry: FileEntry) {
+        if (entry.isDirectory) return
+        val updated = RecentFiles.record(_state.value.recent, entry, System.currentTimeMillis())
+        updateRecent(updated)
+    }
+
+    private fun pruneRecent() {
+        if (_state.value.recent.isEmpty()) return
+        val pruned = RecentFiles.pruneExisting(_state.value.recent) { File(it).exists() }
+        if (pruned != _state.value.recent) updateRecent(pruned)
+    }
+
+    private fun updateRecent(items: List<RecentFile>) {
+        _state.update { it.copy(recent = items) }
+        container.recentFilesStore.save(items)
+    }
+
+    fun openRecent(file: RecentFile) {
+        val handle = File(file.path)
+        if (!handle.exists()) {
+            updateRecent(RecentFiles.remove(_state.value.recent, file.path))
+            _events.tryEmit(UiEvent.OpenFailed(ErrorKind.NOT_FOUND))
+            return
+        }
+        openEntry(
+            FileEntry(
+                path = handle.path,
+                name = handle.name,
+                isDirectory = handle.isDirectory,
+                size = if (handle.isDirectory) 0L else handle.length(),
+                lastModified = handle.lastModified(),
+            ),
+        )
+    }
+
+    fun clearRecent() {
+        if (_state.value.recent.isEmpty()) return
+        updateRecent(emptyList())
     }
 
     // ---------- 外观设置 ----------

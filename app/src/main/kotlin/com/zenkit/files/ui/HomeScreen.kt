@@ -42,8 +42,11 @@ import com.zenkit.files.BuildConfig
 import com.zenkit.files.R
 import com.zenkit.files.domain.CategorySummary
 import com.zenkit.files.domain.ErrorKind
+import com.zenkit.files.domain.FileClassifier
 import com.zenkit.files.domain.FileSizeFormat
 import com.zenkit.files.domain.HomeCategory
+import com.zenkit.files.domain.PathUtils
+import com.zenkit.files.domain.RecentFile
 import com.zenkit.files.domain.StorageStats
 import com.zenkit.files.ui.components.FilesBackdrop
 import com.zenkit.files.ui.components.FilesIcon
@@ -128,6 +131,17 @@ fun HomeScreen(
                         onClick = { viewModel.openRoot() },
                     )
                 }
+                if (state.recent.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "recent") {
+                        RecentSection(
+                            items = state.recent,
+                            root = state.storageRoot,
+                            onOpen = viewModel::openRecent,
+                            onClear = viewModel::clearRecent,
+                            modifier = Modifier.staggeredEntrance(1),
+                        )
+                    }
+                }
                 item(span = { GridItemSpan(maxLineSpan) }, key = "category_header") {
                     val statusText = when {
                         home.scanning -> stringResource(R.string.home_category_scanning)
@@ -170,6 +184,94 @@ fun HomeScreen(
                 }
                 item(span = { GridItemSpan(maxLineSpan) }, key = "privacy") {
                     PrivacyFooter(modifier = Modifier.padding(top = 10.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentSection(
+    items: List<RecentFile>,
+    root: String,
+    onOpen: (RecentFile) -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalFilesPalette.current
+    val rootLabel = stringResource(R.string.browser_root_name)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .clip(FilesShapes.Panel)
+            .background(palette.surface)
+            .border(1.dp, palette.hairline, FilesShapes.Panel)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource(R.string.home_recent_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = palette.text,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = stringResource(R.string.home_recent_clear),
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.accentText,
+                modifier = Modifier
+                    .clip(FilesShapes.Pill)
+                    .pressClickable(role = Role.Button, haptic = false, onClick = onClear)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+        items.take(5).forEach { file ->
+            val kind = FileClassifier.kindOf(file.name, isDirectory = false)
+            val tone = kindTone(kind, palette)
+            val parent = PathUtils.parent(file.path)
+            val rel = if (parent == null) "" else PathUtils.relativeTo(root, parent)
+            val location = if (rel.isEmpty()) rootLabel else "$rootLabel/$rel"
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .clip(FilesShapes.Row)
+                    .pressClickable(role = Role.Button, pressedScale = 0.97f, haptic = false) { onOpen(file) }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(FilesShapes.Inner)
+                        .background(tone.background),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FilesIcon(
+                        kind = kind.iconKind(),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = tone.foreground,
+                        strokeWidth = 1.8.dp,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = file.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = location,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
