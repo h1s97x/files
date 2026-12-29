@@ -962,25 +962,36 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
             } finally {
                 _state.update { it.copy(operation = null) }
             }
-            // 剪切被取消时保留「失败项 + 尚未处理且源仍存在」的条目；已跳过项与已移动项不再保留。
-            val remainingCut = if (result.cancelled) {
+            // 取消时只保留「失败项 + 尚未处理且源仍存在」的条目：已跳过项与已成功处理的条目不再保留。
+            // 复制 / 剪切共用同一规则，避免重试时重复复制已完成的条目。
+            val remainingWhenCancelled = if (result.cancelled) {
                 val failed = result.failures.mapTo(HashSet()) { it.path }
                 val skipped = result.skipped.mapTo(HashSet()) { it.source }
+                var succeededLeft = result.succeeded
                 clip.paths.filter { raw ->
                     val path = PathUtils.normalize(raw)
-                    path in failed || (path !in skipped && runCatching {
-                        container.fileSystem.stat(path) != null
-                    }.getOrDefault(false))
+                    when {
+                        path in failed -> true
+                        path in skipped -> false
+                        succeededLeft > 0 -> {
+                            succeededLeft--
+                            false
+                        }
+                        else -> runCatching {
+                            container.fileSystem.stat(path) != null
+                        }.getOrDefault(false)
+                    }
                 }
             } else {
-                result.failures.map { it.path }
+                emptyList()
             }
             _state.update { s ->
-                // 复制：全部成功则清空剪贴板，否则保留以便重试。
+                // 复制：全部成功则清空剪贴板，否则保留全部以便重试。
                 // 剪切：只保留失败项（已移动/已跳过的无需再次剪切），全部成功则清空。
                 val remaining = when {
-                    clip.mode == ClipboardMode.CUT -> remainingCut
-                    result.failures.isNotEmpty() || result.cancelled -> clip.paths
+                    result.cancelled -> remainingWhenCancelled
+                    clip.mode == ClipboardMode.CUT -> result.failures.map { it.path }
+                    result.failures.isNotEmpty() -> clip.paths
                     else -> emptyList()
                 }
                 s.copy(

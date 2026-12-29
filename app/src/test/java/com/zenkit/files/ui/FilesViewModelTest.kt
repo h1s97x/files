@@ -94,14 +94,28 @@ class FilesViewModelTest {
         }
     }
 
+    private class SlowCopyFileSystem(private val delegate: FakeFileSystem) : FileSystem by delegate {
+        override suspend fun copyTo(
+            source: String,
+            destination: String,
+            onProgress: (com.zenkit.files.domain.CopyProgress) -> Unit,
+            isCancelled: () -> Boolean,
+        ) {
+            if (source == "/storage/b.txt") kotlinx.coroutines.delay(100)
+            delegate.copyTo(source, destination, onProgress, isCancelled)
+        }
+    }
+
     private class FakeDeps(
         fs: FakeFileSystem,
         slowList: Boolean = false,
         slowMove: Boolean = false,
+        slowCopy: Boolean = false,
     ) : AppDependencies {
         override val storageRoot: String = "/storage"
         override val fileSystem: FileSystem = when {
             slowMove -> SlowMoveFileSystem(fs)
+            slowCopy -> SlowCopyFileSystem(fs)
             slowList -> SlowListFileSystem(fs)
             else -> fs
         }
@@ -130,11 +144,12 @@ class FilesViewModelTest {
         fs: FakeFileSystem = defaultFs(),
         slowList: Boolean = false,
         slowMove: Boolean = false,
+        slowCopy: Boolean = false,
         block: suspend TestScope.(Harness) -> Unit,
     ) = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
-            val harness = Harness(FakeDeps(fs, slowList, slowMove), fs)
+            val harness = Harness(FakeDeps(fs, slowList, slowMove, slowCopy), fs)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                 harness.vm.events.collect { harness.events += it }
             }
@@ -564,6 +579,40 @@ class FilesViewModelTest {
         assertFalse(h.fs.exists("/storage/a.txt"))
         assertTrue(h.fs.exists("/storage/b.txt"))
         assertEquals(ClipboardMode.CUT, h.vm.state.value.clipboard?.mode)
+        assertEquals(listOf("/storage/b.txt"), h.vm.state.value.clipboard?.paths)
+        assertNull(h.vm.state.value.operation)
+    }
+
+    @Test
+    fun cancelledCopyPasteKeepsOnlyUnfinishedItemsInClipboard() = vmTest(slowCopy = true) { h ->
+        advanceUntilIdle()
+        h.vm.openRoot()
+        advanceUntilIdle()
+        h.vm.copyPaths(listOf("/storage/a.txt", "/storage/b.txt"), ClipboardMode.COPY)
+        h.vm.openDirectory("/storage/docs")
+        advanceUntilIdle()
+
+        h.vm.paste("/storage/docs")
+        runCurrent()
+        h.vm.cancelOperation()
+        advanceUntilIdle()
+        awaitUntil { h.events.any { it is UiEvent.PasteFinished } }
+
+        assertEquals(
+            UiEvent.PasteFinished(
+                mode = ClipboardMode.COPY,
+                succeeded = 1,
+                skipped = 0,
+                failed = 0,
+                firstError = null,
+                cancelled = true,
+            ),
+            h.events.filterIsInstance<UiEvent.PasteFinished>().single(),
+        )
+        assertTrue(h.fs.exists("/storage/docs/a.txt"))
+        assertTrue(h.fs.exists("/storage/b.txt"))
+        assertFalse(h.fs.exists("/storage/docs/b.txt"))
+        assertEquals(ClipboardMode.COPY, h.vm.state.value.clipboard?.mode)
         assertEquals(listOf("/storage/b.txt"), h.vm.state.value.clipboard?.paths)
         assertNull(h.vm.state.value.operation)
     }
