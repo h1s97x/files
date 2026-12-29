@@ -98,6 +98,9 @@ fun Modifier.pressClickable(
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.pressCombinedClickable(
     enabled: Boolean = true,
+    role: Role? = null,
+    onClickLabel: String? = null,
+    onLongClickLabel: String? = null,
     pressedScale: Float = 0.98f,
     tapHaptic: Boolean = false,
     onClick: () -> Unit,
@@ -124,6 +127,9 @@ fun Modifier.pressCombinedClickable(
             interactionSource = interactionSource,
             indication = indication,
             enabled = enabled,
+            onClickLabel = onClickLabel,
+            role = role,
+            onLongClickLabel = onLongClickLabel,
             onClick = {
                 if (tapHaptic) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()

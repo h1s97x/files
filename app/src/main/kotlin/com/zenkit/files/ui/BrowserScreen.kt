@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -351,7 +352,11 @@ fun BrowserScreen(
                                     } else {
                                         Modifier
                                             .border(1.dp, palette.hairline, FilesShapes.Pill)
-                                            .pressClickable(pressedScale = 0.93f, onClick = { viewModel.openDirectory(crumb.path) })
+                                            .pressClickable(
+                                                role = Role.Button,
+                                                pressedScale = 0.93f,
+                                                onClick = { viewModel.openDirectory(crumb.path) },
+                                            )
                                     },
                                 )
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -393,7 +398,7 @@ fun BrowserScreen(
                             color = palette.accent,
                             modifier = Modifier
                                 .clip(FilesShapes.Pill)
-                                .pressClickable(pressedScale = 0.92f, onClick = { viewModel.toggleBrowserSearch() })
+                                .pressClickable(role = Role.Button, pressedScale = 0.92f, onClick = { viewModel.toggleBrowserSearch() })
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                         )
                     }

@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -191,7 +192,7 @@ private fun StorageCard(
                 ),
             )
             .border(1.dp, palette.hairline, shape)
-            .pressClickable(pressedScale = 0.985f, haptic = false, onClick = onClick)
+            .pressClickable(role = Role.Button, pressedScale = 0.985f, haptic = false, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 18.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -324,7 +325,7 @@ private fun CategoryCard(
             .clip(FilesShapes.Card)
             .background(palette.surface)
             .border(1.dp, palette.hairline, FilesShapes.Card)
-            .pressClickable(pressedScale = 0.94f, haptic = true, onClick = onClick)
+            .pressClickable(role = Role.Button, pressedScale = 0.94f, haptic = true, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 12.dp),
     ) {
         Box(

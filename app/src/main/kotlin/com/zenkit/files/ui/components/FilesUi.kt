@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -67,8 +68,13 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -341,6 +347,7 @@ fun FileRow(
 ) {
     val palette = LocalFilesPalette.current
     val kind = entry.kind()
+    val isSelected = selected
     val container by animateColorAsState(
         targetValue = if (selected) palette.accentSoft else palette.surface,
         animationSpec = tween(durationMillis = 180),
@@ -357,6 +364,7 @@ fun FileRow(
             .clip(FilesShapes.Row)
             .background(container)
             .border(1.dp, outline, FilesShapes.Row)
+            .semantics { if (selecting) this.selected = isSelected }
             .pressCombinedClickable(tapHaptic = selecting, onClick = onClick, onLongClick = onLongClick)
             .padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -484,8 +492,8 @@ fun StorageBar(
     trackColor: Color = LocalFilesPalette.current.track,
 ) {
     val palette = LocalFilesPalette.current
-    val description = stringResource(R.string.cd_storage_usage)
     val ratio = stats.usedRatio.coerceIn(0f, 1f)
+    val description = stringResource(R.string.cd_storage_usage_percent, (stats.usedRatio * 100f).roundToInt())
     val animated by animateFloatAsState(
         targetValue = ratio,
         animationSpec = tween(durationMillis = 800),
@@ -500,7 +508,10 @@ fun StorageBar(
             .height(height)
             .clip(FilesShapes.Pill)
             .background(trackColor)
-            .semantics { contentDescription = description },
+            .semantics {
+                contentDescription = description
+                progressBarRangeInfo = ProgressBarRangeInfo(ratio, 0f..1f)
+            },
     ) {
         Box(
             modifier = Modifier
@@ -560,6 +571,8 @@ fun ListMetaBar(
 
 // ---------- 对话框 ----------
 
+private const val NAME_COUNTER_THRESHOLD = 200
+
 @Composable
 fun NameInputDialog(
     title: String,
@@ -568,11 +581,13 @@ fun NameInputDialog(
     issue: NameIssue?,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
+    onNameChanged: () -> Unit = {},
 ) {
     val palette = LocalFilesPalette.current
     var text by remember(initialName) { mutableStateOf(initialName) }
     val errorText = nameIssueText(issue)
     val focusRequester = remember { FocusRequester() }
+    val showCounter = text.length >= NAME_COUNTER_THRESHOLD
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
     }
@@ -585,7 +600,12 @@ fun NameInputDialog(
             Column {
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { if (it.length <= 300) text = it },
+                    onValueChange = {
+                        if (it.length <= PathUtils.MAX_NAME_LENGTH) {
+                            text = it
+                            onNameChanged()
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(focusRequester),
@@ -607,13 +627,37 @@ fun NameInputDialog(
                         errorContainerColor = palette.surfaceAlt,
                     ),
                 )
-                if (errorText != null) {
+                if (errorText != null || showCounter) {
                     Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = errorText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.danger,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (errorText != null) {
+                            Text(
+                                text = errorText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.danger,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                        if (showCounter) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(
+                                    R.string.dialog_name_counter,
+                                    text.length,
+                                    PathUtils.MAX_NAME_LENGTH,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (text.length >= PathUtils.MAX_NAME_LENGTH) palette.danger else palette.muted,
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -852,7 +896,8 @@ fun OperationDialog(
                         .fillMaxWidth()
                         .height(8.dp)
                         .clip(FilesShapes.Pill)
-                        .background(palette.track),
+                        .background(palette.track)
+                        .semantics { progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f) },
                 ) {
                     Box(
                         modifier = Modifier
@@ -1046,7 +1091,7 @@ private fun SelectionAction(
     Column(
         modifier = Modifier
             .clip(FilesShapes.Control)
-            .pressClickable(pressedScale = 0.9f, onClick = onClick)
+            .pressClickable(role = Role.Button, pressedScale = 0.9f, onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -1124,7 +1169,9 @@ fun SortSheet(
             )
             Spacer(Modifier.height(8.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 SortPill(
@@ -1161,7 +1208,9 @@ fun SortSheet(
             )
             Spacer(Modifier.height(8.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 SortPill(
@@ -1204,6 +1253,7 @@ private fun SortPill(
             .heightIn(min = 40.dp)
             .clip(FilesShapes.Pill)
             .background(background)
+            .semantics { this.selected = selected }
             .pressClickable(role = Role.RadioButton, pressedScale = 0.95f, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
@@ -1319,12 +1369,18 @@ fun SortChip(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalFilesPalette.current
+    val description = stringResource(
+        R.string.cd_sort_chip,
+        sortFieldLabel(spec.field),
+        sortOrderLabel(spec.order),
+    )
     Row(
         modifier = modifier
             .clip(FilesShapes.Pill)
             .background(palette.surfaceHigh)
             .border(1.dp, palette.hairline, FilesShapes.Pill)
             .pressClickable(role = Role.Button, pressedScale = 0.92f, onClick = onClick)
+            .semantics { contentDescription = description }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1412,7 +1468,8 @@ fun SearchField(
                 onValueChange = onValueChange,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusRequester(focusRequester),
+                    .focusRequester(focusRequester)
+                    .semantics { contentDescription = hint },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.text),
                 cursorBrush = SolidColor(palette.accent),
