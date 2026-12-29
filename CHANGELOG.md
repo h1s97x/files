@@ -1,8 +1,15 @@
 # Changelog
 
-All notable changes to ZenKit Files will be documented in this file.
+All notable changes to Files will be documented in this file.
 
 The format is based on Keep a Changelog.
+
+## [Unreleased]
+
+### Added
+
+- 第三方应用打开与 APK 安装：点击文件时通过 `FileProvider`（`${applicationId}.fileprovider`）以只读 `content://` URI 交给系统已安装应用打开，按扩展名映射 MIME 类型（`MimeTypes`），无可用应用 / 权限失败时给出 Snackbar 提示；详情对话框新增「打开 / 安装 / 查看压缩包」按钮。
+- 点击 APK 触发系统安装流程：未授予「安装未知应用」时跳转到系统授权页并提示授权后重试；清单新增 `REQUEST_INSTALL_PACKAGES` 权限声明。
 
 ## [0.0.1] - 2026-12-29
 
