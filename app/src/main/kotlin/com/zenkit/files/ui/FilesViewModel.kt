@@ -91,8 +91,14 @@ sealed interface Overlay {
 sealed interface UiEvent {
     data class Created(val name: String) : UiEvent
     data class Renamed(val name: String) : UiEvent
-    data class Deleted(val count: Int) : UiEvent
-    data class DeletePartial(val succeeded: Int, val failed: Int, val firstError: ErrorKind) : UiEvent
+    data class Deleted(val count: Int, val batchId: String? = null) : UiEvent
+    data class DeletePartial(
+        val succeeded: Int,
+        val failed: Int,
+        val firstError: ErrorKind,
+        val batchId: String? = null,
+    ) : UiEvent
+    data class RestoreFinished(val restored: Int, val failed: Int, val firstError: ErrorKind?) : UiEvent
     data class PasteFinished(
         val mode: ClipboardMode,
         val succeeded: Int,
@@ -213,6 +219,13 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
 
     @Volatile
     private var cancelOperation = false
+
+    init {
+        // 启动时清理超过保留期的回收站条目
+        viewModelScope.launch {
+            runCatching { container.trashManager.purgeExpired() }
+        }
+    }
 
     // ---------- 权限与首页 ----------
 
@@ -1006,7 +1019,7 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
                 )
             }
             val result = try {
-                container.fileManager.deleteAll(entries.map { it.path }) { done, _ ->
+                container.trashManager.moveToTrash(entries.map { it.path }) { done, _ ->
                     _state.update { s ->
                         val op = s.operation ?: return@update s
                         s.copy(
@@ -1024,10 +1037,34 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
             }
             _state.update { s -> s.copy(selecting = false, selected = emptySet()) }
             if (result.failures.isEmpty()) {
-                _events.tryEmit(UiEvent.Deleted(result.succeeded))
+                _events.tryEmit(UiEvent.Deleted(result.moved, result.batchId))
             } else {
-                _events.tryEmit(UiEvent.DeletePartial(result.succeeded, result.failures.size, result.failures.first().kind))
+                _events.tryEmit(UiEvent.DeletePartial(result.moved, result.failures.size, result.failures.first().kind, result.batchId))
             }
+            afterMutation()
+        }
+    }
+
+    /** 撤销最近一次删除（从回收站恢复该批次条目）。 */
+    fun undoDelete(batchId: String) {
+        if (batchId.isBlank() || operationJob?.isActive == true) return
+        viewModelScope.launch {
+            val result = try {
+                container.trashManager.restoreBatch(batchId)
+            } catch (_: Exception) {
+                null
+            }
+            if (result == null) {
+                _events.tryEmit(UiEvent.RestoreFinished(0, 1, ErrorKind.IO_ERROR))
+                return@launch
+            }
+            _events.tryEmit(
+                UiEvent.RestoreFinished(
+                    restored = result.restored,
+                    failed = result.failures.size,
+                    firstError = result.failures.firstOrNull()?.kind,
+                ),
+            )
             afterMutation()
         }
     }

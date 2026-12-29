@@ -12,7 +12,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,7 +66,17 @@ fun FilesApp(
         viewModel.events.collect { event ->
             val message = event.message(context)
             snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar(message)
+            val undoBatchId = event.undoBatchId()
+            if (undoBatchId != null) {
+                val result = snackbarHostState.showSnackbar(
+                    message = message,
+                    actionLabel = context.getString(R.string.event_undo),
+                    duration = SnackbarDuration.Long,
+                )
+                if (result == SnackbarResult.ActionPerformed) viewModel.undoDelete(undoBatchId)
+            } else {
+                snackbarHostState.showSnackbar(message)
+            }
         }
     }
 
@@ -225,6 +237,12 @@ fun FilesApp(
     }
 }
 
+private fun UiEvent.undoBatchId(): String? = when (this) {
+    is UiEvent.Deleted -> batchId
+    is UiEvent.DeletePartial -> batchId
+    else -> null
+}
+
 private fun UiEvent.message(context: Context): String = when (this) {
     is UiEvent.Created -> context.getString(R.string.event_created, name)
     is UiEvent.Renamed -> context.getString(R.string.event_renamed, name)
@@ -235,6 +253,14 @@ private fun UiEvent.message(context: Context): String = when (this) {
         failed,
         context.getString(firstError.labelRes()),
     )
+    is UiEvent.RestoreFinished -> {
+        val errorText = context.getString((firstError ?: ErrorKind.IO_ERROR).labelRes())
+        when {
+            restored > 0 && failed == 0 -> context.getString(R.string.event_restored, restored)
+            restored == 0 && failed > 0 -> context.getString(R.string.event_restore_failed, errorText)
+            else -> context.getString(R.string.event_restored_partial, restored, failed, errorText)
+        }
+    }
     is UiEvent.PasteFinished -> {
         val errorText = context.getString((firstError ?: ErrorKind.IO_ERROR).labelRes())
         when {

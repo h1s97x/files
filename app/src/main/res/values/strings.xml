@@ -131,7 +131,7 @@
     <string name="dialog_delete_title">删除确认</string>
     <string name="dialog_delete_message_one">确定要删除「%1$s」吗？</string>
     <string name="dialog_delete_message_many">确定要删除选中的 %1$d 项吗？</string>
-    <string name="dialog_delete_folder_note">文件夹内的所有内容会一并删除，删除后无法恢复。</string>
+    <string name="dialog_delete_folder_note">文件夹内的所有内容会一并删除，可在提示条点击「撤销」恢复。</string>
     <string name="dialog_delete_confirm">删除</string>
     <string name="dialog_details_title">详情</string>
     <string name="details_name">名称</string>
@@ -175,8 +175,12 @@
     <!-- 操作反馈 -->
     <string name="event_created">已创建文件夹「%1$s」</string>
     <string name="event_renamed">已重命名为「%1$s」</string>
-    <string name="event_deleted">已删除 %1$d 项</string>
-    <string name="event_delete_partial">已删除 %1$d 项，%2$d 项失败：%3$s</string>
+    <string name="event_deleted">已移到回收站：%1$d 项</string>
+    <string name="event_delete_partial">已移到回收站 %1$d 项，%2$d 项失败：%3$s</string>
+    <string name="event_undo">撤销</string>
+    <string name="event_restored">已恢复 %1$d 项</string>
+    <string name="event_restored_partial">已恢复 %1$d 项，%2$d 项失败：%3$s</string>
+    <string name="event_restore_failed">撤销失败：%1$s</string>
     <string name="event_paste_done">已粘贴 %1$d 项</string>
     <string name="event_paste_done_skipped">已粘贴 %1$d 项，跳过 %2$d 项</string>
     <string name="event_paste_moved">已移动 %1$d 项</string>
