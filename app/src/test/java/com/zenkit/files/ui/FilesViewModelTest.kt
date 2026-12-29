@@ -13,8 +13,10 @@ import com.zenkit.files.domain.FileEntry
 import com.zenkit.files.domain.FileManager
 import com.zenkit.files.domain.FileSystem
 import com.zenkit.files.domain.FontScaleOption
+import com.zenkit.files.domain.HomeCategory
 import com.zenkit.files.domain.NameError
 import com.zenkit.files.domain.RecentFile
+import com.zenkit.files.domain.SizeInfo
 import com.zenkit.files.domain.StorageScanner
 import com.zenkit.files.domain.ThemeMode
 import com.zenkit.files.domain.TrashItem
@@ -417,6 +419,83 @@ class FilesViewModelTest {
         } finally {
             zip.delete()
         }
+    }
+
+    @Test
+    fun renameValidatesConflictAndSameName() = vmTest { h ->
+        advanceUntilIdle()
+        h.vm.openRoot()
+        advanceUntilIdle()
+        val entry = assertNotNull(h.fs.entry("/storage/b.txt"))
+
+        h.vm.requestRename(entry)
+        h.vm.submitName("bad/name")
+        assertEquals(
+            NameIssue.Invalid(NameError.INVALID_CHAR),
+            assertIs<Overlay.Rename>(h.vm.state.value.overlay).issue,
+        )
+        h.vm.clearNameIssue()
+        assertNull(assertIs<Overlay.Rename>(h.vm.state.value.overlay).issue)
+
+        h.vm.submitName("b.txt")
+        assertNull(h.vm.state.value.overlay)
+        assertTrue(h.events.none { it is UiEvent.Renamed })
+
+        h.vm.requestRename(entry)
+        h.vm.submitName("a.txt")
+        advanceUntilIdle()
+        val conflict = assertIs<Overlay.Rename>(h.vm.state.value.overlay)
+        assertEquals(NameIssue.Failed(ErrorKind.ALREADY_EXISTS), conflict.issue)
+
+        h.vm.submitName("  c.txt  ")
+        advanceUntilIdle()
+        assertNull(h.vm.state.value.overlay)
+        assertEquals(UiEvent.Renamed("c.txt"), h.events.filterIsInstance<UiEvent.Renamed>().single())
+        assertTrue(h.fs.exists("/storage/c.txt"))
+        assertFalse(h.fs.exists("/storage/b.txt"))
+    }
+
+    @Test
+    fun categoryScreenShowsFilteredEntriesAndRefreshes() = vmTest(fs = defaultFs().file("/storage/pic.jpg")) { h ->
+        advanceUntilIdle()
+        h.vm.refreshAccess()
+        advanceUntilIdle()
+        h.vm.openCategory(HomeCategory.IMAGES)
+        awaitUntil {
+            val s = h.vm.state.value
+            s.route == Route.Category(HomeCategory.IMAGES) &&
+                !s.category.loading && !s.category.scanning && s.category.indexReady &&
+                s.category.entries.map { it.name } == listOf("pic.jpg")
+        }
+
+        h.fs.file("/storage/pic2.png")
+        h.vm.refreshCategory()
+        awaitUntil {
+            h.vm.state.value.category.entries.map { it.name }.sorted() == listOf("pic.jpg", "pic2.png")
+        }
+        assertEquals(true, h.vm.state.value.category.indexReady)
+    }
+
+    @Test
+    fun detailsComputesSizeAndReportsMissingFile() = vmTest { h ->
+        advanceUntilIdle()
+        h.vm.openRoot()
+        advanceUntilIdle()
+        val entry = assertNotNull(h.fs.entry("/storage/a.txt"))
+        h.vm.showDetails(entry)
+        awaitUntil {
+            val overlay = h.vm.state.value.overlay
+            overlay is Overlay.Details && !overlay.loading && overlay.size != null && overlay.error == null
+        }
+        assertEquals(SizeInfo(1L, 1, 0), assertIs<Overlay.Details>(h.vm.state.value.overlay).size)
+
+        val missing = FileEntry("/storage/ghost.txt", "ghost.txt", isDirectory = false)
+        h.vm.showDetails(missing)
+        awaitUntil {
+            val overlay = h.vm.state.value.overlay
+            overlay is Overlay.Details && !overlay.loading && overlay.error == ErrorKind.NOT_FOUND
+        }
+        assertNull(assertIs<Overlay.Details>(h.vm.state.value.overlay).size)
     }
 
     @Test
