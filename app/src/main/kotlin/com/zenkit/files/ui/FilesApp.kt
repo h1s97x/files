@@ -29,6 +29,7 @@ import com.zenkit.files.domain.ClipboardMode
 import com.zenkit.files.domain.ErrorKind
 import com.zenkit.files.ui.components.AppearanceDialog
 import com.zenkit.files.ui.components.ArchiveDialog
+import com.zenkit.files.ui.components.ClearTrashDialog
 import com.zenkit.files.ui.components.DeleteConfirmDialog
 import com.zenkit.files.ui.components.DetailsDialog
 import com.zenkit.files.ui.components.NameInputDialog
@@ -36,7 +37,7 @@ import com.zenkit.files.ui.components.OperationDialog
 import com.zenkit.files.ui.components.labelRes
 import com.zenkit.files.ui.components.kind
 
-private enum class ScreenKind { Home, Browser, Category, Search }
+private enum class ScreenKind { Home, Browser, Category, Search, Trash }
 
 private data class ScreenKey(
     val kind: ScreenKind,
@@ -49,6 +50,7 @@ private fun Route.screenKey(depth: Int): ScreenKey = when (this) {
     is Route.Browser -> ScreenKey(ScreenKind.Browser, null, depth)
     is Route.Category -> ScreenKey(ScreenKind.Category, category, depth)
     Route.Search -> ScreenKey(ScreenKind.Search, null, depth)
+    Route.Trash -> ScreenKey(ScreenKind.Trash, null, depth)
 }
 
 @Composable
@@ -163,6 +165,12 @@ fun FilesApp(
                             snackbarHostState = snackbarHostState,
                             viewModel = viewModel,
                         )
+
+                        ScreenKind.Trash -> TrashScreen(
+                            state = state,
+                            snackbarHostState = snackbarHostState,
+                            viewModel = viewModel,
+                        )
                     }
                 }
             }
@@ -229,6 +237,12 @@ fun FilesApp(
             onDismiss = viewModel::dismissOverlay,
         )
 
+        is Overlay.ClearTrashConfirm -> ClearTrashDialog(
+            count = overlay.count,
+            onConfirm = viewModel::confirmClearTrash,
+            onDismiss = viewModel::dismissOverlay,
+        )
+
         null -> Unit
     }
 
@@ -290,4 +304,5 @@ private fun UiEvent.message(context: Context): String = when (this) {
         context.getString(R.string.event_extracted, summary.extractedFiles, folderName)
     }
     is UiEvent.ExtractFailed -> context.getString(R.string.event_extract_failed, context.getString(kind.labelRes()))
+    is UiEvent.TrashCleared -> context.getString(R.string.event_trash_cleared, count)
 }

@@ -132,6 +132,39 @@ class TrashManagerTest {
     }
 
     @Test
+    fun restoreSingleItemRestoreAllAndClearAll() = runBlocking {
+        val fs = FakeFileSystem()
+            .dir("/storage")
+            .dir("/storage/trash")
+            .file("/storage/a.txt")
+            .file("/storage/b.txt")
+            .file("/storage/c.txt")
+        val manager = TrashManager(fs, "/storage/trash", MemStore()) { 4000L }
+
+        manager.moveToTrash(listOf("/storage/a.txt", "/storage/b.txt", "/storage/c.txt"))
+        assertEquals(3, manager.list().size)
+        val single = manager.list().first { it.originalPath == "/storage/a.txt" }
+        val one = manager.restoreItem(single.batchId, single.id)
+        assertEquals(1, one.restored)
+        assertTrue(one.failures.isEmpty())
+        assertTrue(fs.exists("/storage/a.txt"))
+        assertEquals(2, manager.list().size)
+
+        val rest = manager.restoreAll()
+        assertEquals(2, rest.restored)
+        assertTrue(fs.exists("/storage/b.txt"))
+        assertTrue(fs.exists("/storage/c.txt"))
+        assertTrue(manager.list().isEmpty())
+
+        val batch = assertNotNull(manager.moveToTrash(listOf("/storage/a.txt", "/storage/b.txt")).batchId)
+        assertEquals(2, manager.clearAll())
+        assertTrue(manager.list().isEmpty())
+        assertFalse(fs.exists("/storage/a.txt"))
+        assertFalse(fs.exists("/storage/b.txt"))
+        assertFalse(fs.exists("/storage/trash/b_$batch"))
+    }
+
+    @Test
     fun codecRoundTripAndIgnoresBadLines() {
         val items = listOf(
             TrashItem("item_0", "123", "/storage/a\tb.txt", false, 50L),

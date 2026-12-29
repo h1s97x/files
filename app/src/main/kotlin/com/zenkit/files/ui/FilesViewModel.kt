@@ -35,6 +35,7 @@ import com.zenkit.files.domain.StorageIndex
 import com.zenkit.files.domain.StorageScanner
 import com.zenkit.files.domain.StorageStats
 import com.zenkit.files.domain.ThemeMode
+import com.zenkit.files.domain.TrashItem
 import com.zenkit.files.domain.ZipArchive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,6 +58,7 @@ sealed interface Route {
     data class Browser(val dir: String) : Route
     data class Category(val category: HomeCategory) : Route
     data object Search : Route
+    data object Trash : Route
 }
 
 enum class OpKind { PASTE, DELETE }
@@ -86,6 +88,8 @@ sealed interface Overlay {
         val error: ErrorKind? = null,
         val extracting: Boolean = false,
     ) : Overlay
+
+    data class ClearTrashConfirm(val count: Int) : Overlay
 }
 
 sealed interface UiEvent {
@@ -115,6 +119,7 @@ sealed interface UiEvent {
     data object InstallPermissionRequired : UiEvent
     data class Extracted(val folderName: String, val summary: ExtractSummary) : UiEvent
     data class ExtractFailed(val kind: ErrorKind) : UiEvent
+    data class TrashCleared(val count: Int) : UiEvent
 }
 
 data class HomeUiState(
@@ -169,6 +174,12 @@ data class OperationUiState(
     val filesTotal: Int = 0,
 )
 
+data class TrashUiState(
+    val items: List<TrashItem> = emptyList(),
+    val loading: Boolean = false,
+    val error: ErrorKind? = null,
+)
+
 data class FilesUiState(
     val storageRoot: String = "",
     val hasAccess: Boolean = false,
@@ -178,6 +189,8 @@ data class FilesUiState(
     val browser: BrowserUiState = BrowserUiState(),
     val category: CategoryUiState = CategoryUiState(),
     val search: SearchUiState = SearchUiState(),
+    val trash: TrashUiState = TrashUiState(),
+    val trashCount: Int = 0,
     val sort: SortSpec = SortSpec(),
     val clipboard: ClipboardState? = null,
     val selecting: Boolean = false,
@@ -216,14 +229,16 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
     private var operationJob: Job? = null
     private var detailsJob: Job? = null
     private var archiveJob: Job? = null
+    private var trashJob: Job? = null
 
     @Volatile
     private var cancelOperation = false
 
     init {
-        // 启动时清理超过保留期的回收站条目
+        // 启动时清理超过保留期的回收站条目，并同步回收站数量
         viewModelScope.launch {
             runCatching { container.trashManager.purgeExpired() }
+            refreshTrashCount()
         }
     }
 
@@ -266,6 +281,7 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
     fun refreshHome() {
         pruneRecent()
         refreshStats()
+        refreshTrashCount()
         ensureIndex(force = true)
     }
 
@@ -479,6 +495,102 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
         updateRecent(emptyList())
     }
 
+    // ---------- 回收站 ----------
+
+    fun openTrash() = navigate(Route.Trash)
+
+    fun refreshTrash() = loadTrash()
+
+    private fun loadTrash() {
+        trashJob?.cancel()
+        _state.update { it.copy(trash = it.trash.copy(loading = true, error = null)) }
+        trashJob = viewModelScope.launch {
+            val items = runCatching {
+                withContext(Dispatchers.IO) { container.trashManager.list() }
+            }.getOrNull()
+            _state.update { s ->
+                if (s.route != Route.Trash) return@update s
+                if (items == null) {
+                    s.copy(trash = s.trash.copy(loading = false, error = ErrorKind.IO_ERROR))
+                } else {
+                    s.copy(
+                        trash = TrashUiState(items = items, loading = false),
+                        trashCount = items.size,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun refreshTrashCount() {
+        val count = runCatching { container.trashManager.list().size }.getOrNull() ?: return
+        if (_state.value.trashCount != count) {
+            _state.update { it.copy(trashCount = count) }
+        }
+    }
+
+    fun restoreTrashItem(item: TrashItem) {
+        if (operationJob?.isActive == true) return
+        viewModelScope.launch {
+            val result = try {
+                container.trashManager.restoreItem(item.batchId, item.id)
+            } catch (_: Exception) {
+                null
+            }
+            if (result == null) {
+                _events.tryEmit(UiEvent.RestoreFinished(0, 1, ErrorKind.IO_ERROR))
+                return@launch
+            }
+            _events.tryEmit(
+                UiEvent.RestoreFinished(
+                    restored = result.restored,
+                    failed = result.failures.size,
+                    firstError = result.failures.firstOrNull()?.kind,
+                ),
+            )
+            afterMutation()
+        }
+    }
+
+    fun restoreAllTrash() {
+        if (operationJob?.isActive == true) return
+        viewModelScope.launch {
+            val result = try {
+                container.trashManager.restoreAll()
+            } catch (_: Exception) {
+                null
+            }
+            if (result == null) {
+                _events.tryEmit(UiEvent.RestoreFinished(0, 1, ErrorKind.IO_ERROR))
+                return@launch
+            }
+            _events.tryEmit(
+                UiEvent.RestoreFinished(
+                    restored = result.restored,
+                    failed = result.failures.size,
+                    firstError = result.failures.firstOrNull()?.kind,
+                ),
+            )
+            afterMutation()
+        }
+    }
+
+    fun requestClearTrash() {
+        val count = _state.value.trash.items.size
+        if (count <= 0) return
+        _state.update { it.copy(overlay = Overlay.ClearTrashConfirm(count)) }
+    }
+
+    fun confirmClearTrash() {
+        val overlay = _state.value.overlay as? Overlay.ClearTrashConfirm ?: return
+        _state.update { s -> if (s.overlay is Overlay.ClearTrashConfirm) s.copy(overlay = null) else s }
+        viewModelScope.launch {
+            val removed = runCatching { container.trashManager.clearAll() }.getOrDefault(0)
+            _events.tryEmit(UiEvent.TrashCleared(removed))
+            afterMutation()
+        }
+    }
+
     // ---------- 外观设置 ----------
 
     fun openAppearance() {
@@ -551,6 +663,7 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
             is Route.Browser -> loadBrowser(route.dir)
             is Route.Category -> loadCategory(route.category)
             Route.Search -> resetSearch()
+            Route.Trash -> loadTrash()
         }
     }
 
@@ -743,7 +856,7 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
             is Route.Browser -> FileSearch.filter(sortedEntries(s.browser.entries), s.browser.query)
             is Route.Category -> sortedEntries(s.category.entries)
             Route.Search -> sortedEntries(s.search.results)
-            Route.Home -> emptyList()
+            Route.Home, Route.Trash -> emptyList()
         }
     }
 
@@ -1116,6 +1229,7 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
 
     private fun afterMutation() {
         refreshStats()
+        refreshTrashCount()
         indexStale = true
         val s = _state.value
         when (val route = s.route) {
@@ -1132,6 +1246,7 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
                 }
             }
             Route.Home -> ensureIndex()
+            Route.Trash -> loadTrash()
         }
     }
 

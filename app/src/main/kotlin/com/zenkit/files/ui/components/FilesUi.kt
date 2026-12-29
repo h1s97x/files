@@ -1431,6 +1431,70 @@ private fun AppearancePill(
     }
 }
 
+// ---------- 回收站 ----------
+
+@Composable
+fun ClearTrashDialog(
+    count: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalFilesPalette.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(palette.dangerSoft),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FilesIcon(
+                        kind = FilesIconKind.Trash,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = palette.danger,
+                        strokeWidth = 2.dp,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = stringResource(R.string.trash_clear_title),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+        },
+        text = {
+            Text(
+                text = stringResource(R.string.trash_clear_message, count),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                colors = ButtonDefaults.textButtonColors(contentColor = palette.danger),
+            ) {
+                Text(text = stringResource(R.string.trash_clear_confirm), fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                colors = ButtonDefaults.textButtonColors(contentColor = palette.body),
+            ) {
+                Text(text = stringResource(R.string.dialog_cancel))
+            }
+        },
+        containerColor = palette.surface,
+        titleContentColor = palette.text,
+        textContentColor = palette.body,
+        shape = FilesShapes.Panel,
+    )
+}
+
 // ---------- 压缩包查看 ----------
 
 @Composable

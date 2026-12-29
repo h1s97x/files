@@ -145,11 +145,23 @@ class TrashManager(
     }
 
     /** 撤销某一批删除：把仍在回收站中的条目移回原路径；原路径已有同名项时自动生成不重名名称。 */
-    suspend fun restoreBatch(batchId: String): TrashRestoreResult {
-        val all = store.load()
-        val items = all.filter { it.batchId == batchId }
+    suspend fun restoreBatch(batchId: String): TrashRestoreResult =
+        restoreItems(store.load().filter { it.batchId == batchId })
+
+    /** 恢复单个条目。 */
+    suspend fun restoreItem(batchId: String, id: String): TrashRestoreResult {
+        val item = store.load().firstOrNull { it.batchId == batchId && it.id == id }
+            ?: return TrashRestoreResult(0, listOf(OpFailure("", ErrorKind.NOT_FOUND)))
+        return restoreItems(listOf(item))
+    }
+
+    /** 恢复回收站中的全部条目。 */
+    suspend fun restoreAll(): TrashRestoreResult = restoreItems(store.load())
+
+    private suspend fun restoreItems(items: List<TrashItem>): TrashRestoreResult {
         if (items.isEmpty()) return TrashRestoreResult(0, emptyList())
-        val remaining = all.filterNot { it.batchId == batchId }.toMutableList()
+        val keys = items.mapTo(HashSet()) { it.batchId to it.id }
+        val remaining = store.load().filterNot { (it.batchId to it.id) in keys }.toMutableList()
         val failures = ArrayList<OpFailure>()
         var restored = 0
         for (item in items) {
@@ -184,6 +196,35 @@ class TrashManager(
         store.save(remaining)
         cleanupEmptyBatches(remaining)
         return TrashRestoreResult(restored, failures)
+    }
+
+    /** 清空回收站（彻底删除所有暂存条目），返回清除条数；删除失败的条目保留在清单中。 */
+    suspend fun clearAll(): Int {
+        val all = store.load()
+        if (all.isEmpty()) return 0
+        val kept = ArrayList<TrashItem>()
+        var removed = 0
+        for (item in all) {
+            val stored = storedPath(item)
+            val exists = try {
+                fs.stat(stored) != null
+            } catch (_: Exception) {
+                false
+            }
+            if (!exists) {
+                removed++
+                continue
+            }
+            try {
+                fs.delete(stored)
+                removed++
+            } catch (_: Exception) {
+                kept.add(item)
+            }
+        }
+        store.save(kept)
+        cleanupEmptyBatches(kept)
+        return removed
     }
 
     /** 清理超过保留期的回收站条目，返回移除条数。 */
