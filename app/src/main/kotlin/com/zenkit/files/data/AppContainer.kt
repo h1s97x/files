@@ -7,17 +7,31 @@ import com.zenkit.files.domain.StorageScanner
 import com.zenkit.files.domain.TrashManager
 import java.io.File
 
-class AppContainer(context: Context) {
+/** ViewModel 依赖的容器能力抽象，便于在 JVM 单测中替换为内存实现。 */
+interface AppDependencies {
+    val storageRoot: String
+    val fileSystem: FileSystem
+    val fileManager: FileManager
+    val scanner: StorageScanner
+    val opener: FileOpener
+    val appearanceStore: AppearanceStore
+    val recentFilesStore: RecentFilesStore
+    val trashManager: TrashManager
+
+    fun hasAccess(): Boolean
+}
+
+class AppContainer(context: Context) : AppDependencies {
     private val appContext = context.applicationContext
 
-    val storageRoot: String = StorageAccess.storageRoot()
-    val fileSystem: FileSystem = LocalFileSystem()
-    val fileManager: FileManager = FileManager(fileSystem)
-    val scanner: StorageScanner = StorageScanner(fileSystem)
-    val opener: FileOpener = AndroidFileOpener(appContext)
-    val appearanceStore: AppearanceStore = SharedPreferencesAppearanceStore(appContext)
-    val recentFilesStore: RecentFilesStore = SharedPreferencesRecentFilesStore(appContext)
-    val trashManager: TrashManager = TrashManager(
+    override val storageRoot: String = StorageAccess.storageRoot()
+    override val fileSystem: FileSystem = LocalFileSystem()
+    override val fileManager: FileManager = FileManager(fileSystem)
+    override val scanner: StorageScanner = StorageScanner(fileSystem)
+    override val opener: FileOpener = AndroidFileOpener(appContext)
+    override val appearanceStore: AppearanceStore = SharedPreferencesAppearanceStore(appContext)
+    override val recentFilesStore: RecentFilesStore = SharedPreferencesRecentFilesStore(appContext)
+    override val trashManager: TrashManager = TrashManager(
         fs = fileSystem,
         trashDir = File(appContext.getExternalFilesDir(null) ?: appContext.filesDir, "trash")
             .apply { mkdirs() }
@@ -25,5 +39,5 @@ class AppContainer(context: Context) {
         store = SharedPreferencesTrashManifestStore(appContext),
     )
 
-    fun hasAccess(): Boolean = StorageAccess.hasAccess(appContext)
+    override fun hasAccess(): Boolean = StorageAccess.hasAccess(appContext)
 }

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.zenkit.files.data.AppContainer
+import com.zenkit.files.data.AppDependencies
 import com.zenkit.files.data.OpenResult
 import com.zenkit.files.domain.AppearanceSettings
 import com.zenkit.files.domain.ArchiveListing
@@ -202,7 +203,7 @@ data class FilesUiState(
     val canGoBack: Boolean get() = backStack.size > 1
 }
 
-class FilesViewModel(private val container: AppContainer) : ViewModel() {
+class FilesViewModel(private val container: AppDependencies) : ViewModel() {
 
     private val _state = MutableStateFlow(
         FilesUiState(
