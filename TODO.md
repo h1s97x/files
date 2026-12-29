@@ -1,6 +1,6 @@
 # TODO — ZenKit Files
 
-> 当前版本：**0.0.1**（versionCode 1）；单测 68 个全部通过；debug APK 10,955,862 字节（`app/build/outputs/apk/debug/app-debug.apk`）。
+> 当前版本：**0.0.1**（versionCode 1）；单测 75 个全部通过；debug APK 11,513,338 字节（`app/build/outputs/apk/debug/app-debug.apk`）。
 > 最近一次更新：2026-12-29。
 
 ## 已完成（0.2.1 本轮）
@@ -16,7 +16,8 @@
 
 ## 已完成（0.0.1 续作）
 
-- [x] 第三方应用打开（FileProvider 只读 `content://` URI + MIME 映射）与点击 APK 触发系统安装（未授权时跳转「安装未知应用」设置页），详情对话框增加「打开 / 安装 / 查看压缩包」入口；新增 `MimeTypesTest` 3 个单测（本轮因构建槽占满未运行单测与构建，待补跑验证）。
+- [x] 第三方应用打开（FileProvider 只读 `content://` URI + MIME 映射）与点击 APK 触发系统安装（未授权时跳转「安装未知应用」设置页），详情对话框增加「打开 / 安装 / 查看压缩包」入口；`androidx.core` 1.18.0 适配 compileSdk 36；单测 71 通过、assembleDebug 成功。
+- [x] 主题与字号设置：首页顶栏外观入口，主题（跟随系统 / 浅色 / 深色）与字号（小 / 标准 / 大 / 特大）本地持久化，`FilesTheme` 叠加字号缩放；新增 `AppearanceSettingsTest` 4 个单测，单测 75 通过、assembleDebug 成功。
 
 ## 未在 0.2.1 最终构建上验证（待统一验收补测）
 
@@ -37,7 +38,7 @@
 ## 已知限制
 
 - 访问方式为 `MANAGE_EXTERNAL_STORAGE` 直接访问共享存储（非 SAF），上架需说明用途。
-- 单测覆盖 `domain/` 与 `data/LocalFileSystem`（68 个），无 ViewModel / Compose UI 自动化测试。
+- 单测覆盖 `domain/` 与 `data/LocalFileSystem`（75 个），无 ViewModel / Compose UI 自动化测试。
 - 全盘索引为内存扫描：最多 30,000 个文件、搜索最多返回 200 条，超出截断提示；跳过隐藏目录与根目录 `Android`。
 - 分类为扩展名启发式；下载分类包含 `Download` / `Downloads` 内所有文件（可能与安装包等重复计数）。
 - 无回收站 / 撤销删除；无跨存储（SD 卡 / U 盘）；无内置预览 / 压缩包查看解压；无 CI。
@@ -46,7 +47,6 @@
 
 - [ ] 压缩包查看 / 解压（`MimeTypes.ZIP` 已备）
 - [ ] 回收站 / 撤销删除
-- [ ] 最近文件、SD 卡 / U 盘跨存储操作
-- [ ] 主题与字号设置
+- [ ] 最近文件、SD 卡 / U 盘跨存储操作（SD 卡 / U 盘需真机实测与多存储卷权限，暂无法纯代码完成）
 - [ ] ViewModel 状态机单测 / Compose UI 测试（需引入协程测试与 UI 测试依赖）
 - [ ] 第三方应用打开 / APK 安装的真机实测与单测补跑
