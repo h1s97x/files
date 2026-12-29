@@ -763,6 +763,8 @@ fun DeleteConfirmDialog(
 fun DetailsDialog(
     overlay: Overlay.Details,
     onDismiss: () -> Unit,
+    onOpen: (() -> Unit)? = null,
+    openLabel: String? = null,
 ) {
     val palette = LocalFilesPalette.current
     val entry = overlay.entry
@@ -809,11 +811,22 @@ fun DetailsDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
-            ) {
-                Text(text = stringResource(R.string.details_close), fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onOpen != null && openLabel != null) {
+                    TextButton(
+                        onClick = onOpen,
+                        colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
+                    ) {
+                        Text(text = openLabel, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
+                ) {
+                    Text(text = stringResource(R.string.details_close), fontWeight = FontWeight.SemiBold)
+                }
             }
         },
         containerColor = palette.surface,

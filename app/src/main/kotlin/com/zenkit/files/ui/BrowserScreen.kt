@@ -471,11 +471,7 @@ fun BrowserScreen(
                                     selecting = selecting,
                                     selected = entry.path in selected,
                                     onClick = {
-                                        when {
-                                            selecting -> viewModel.toggleSelect(entry.path)
-                                            entry.isDirectory -> viewModel.openDirectory(entry.path)
-                                            else -> viewModel.showDetails(entry)
-                                        }
+                                        if (selecting) viewModel.toggleSelect(entry.path) else viewModel.openEntry(entry)
                                     },
                                     onLongClick = {
                                         if (selecting) viewModel.toggleSelect(entry.path) else viewModel.enterSelection(entry.path)

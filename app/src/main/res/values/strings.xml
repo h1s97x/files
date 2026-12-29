@@ -128,6 +128,9 @@
     <string name="details_calculating">正在计算…</string>
     <string name="details_folder_summary">%1$s（%2$d 个文件，%3$d 个文件夹）</string>
     <string name="details_close">关闭</string>
+    <string name="details_open_with">打开</string>
+    <string name="details_install">安装</string>
+    <string name="details_open_archive">查看压缩包</string>
 
     <!-- 名称校验 -->
     <string name="name_error_blank">名称不能为空</string>
@@ -172,6 +175,9 @@
     <string name="event_cut">已剪切 %1$d 项到剪贴板</string>
     <string name="event_clipboard_cleared">已清空剪贴板</string>
     <string name="event_load_failed">刷新失败：%1$s</string>
+    <string name="event_open_failed">无法打开：%1$s</string>
+    <string name="event_no_handler">没有可以打开此文件的应用</string>
+    <string name="event_install_permission">请先在系统设置中允许安装未知应用，再重新点击安装</string>
 
     <!-- 分类 -->
     <string name="category_loading">正在整理分类…</string>

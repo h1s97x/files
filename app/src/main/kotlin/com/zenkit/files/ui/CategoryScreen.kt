@@ -261,11 +261,7 @@ fun CategoryScreen(
                                     selected = entry.path in selected,
                                     subtitleOverride = locationSubtitle(state.storageRoot, entry),
                                     onClick = {
-                                        when {
-                                            selecting -> viewModel.toggleSelect(entry.path)
-                                            entry.isDirectory -> viewModel.openDirectory(entry.path)
-                                            else -> viewModel.showDetails(entry)
-                                        }
+                                        if (selecting) viewModel.toggleSelect(entry.path) else viewModel.openEntry(entry)
                                     },
                                     onLongClick = {
                                         if (selecting) viewModel.toggleSelect(entry.path) else viewModel.enterSelection(entry.path)

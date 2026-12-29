@@ -29,6 +29,7 @@ android {
 dependencies {
     implementation(libs.bundles.compose)
     implementation(libs.bundles.lifecycle)
+    implementation(libs.androidx.core)
     implementation(libs.zenkit.common)
 
     testImplementation(kotlin("test-junit"))

@@ -30,6 +30,7 @@ import com.zenkit.files.ui.components.DetailsDialog
 import com.zenkit.files.ui.components.NameInputDialog
 import com.zenkit.files.ui.components.OperationDialog
 import com.zenkit.files.ui.components.labelRes
+import com.zenkit.files.ui.components.kind
 
 private enum class ScreenKind { Home, Browser, Category, Search }
 
@@ -183,6 +184,20 @@ fun FilesApp(
         is Overlay.Details -> DetailsDialog(
             overlay = overlay,
             onDismiss = viewModel::dismissOverlay,
+            onOpen = if (overlay.entry.isDirectory) {
+                null
+            } else {
+                {
+                    val entry = overlay.entry
+                    viewModel.openEntry(entry)
+                    viewModel.dismissOverlay()
+                }
+            },
+            openLabel = when (overlay.entry.kind()) {
+                com.zenkit.files.domain.FileKind.APK -> stringResource(R.string.details_install)
+                com.zenkit.files.domain.FileKind.ARCHIVE -> stringResource(R.string.details_open_archive)
+                else -> stringResource(R.string.details_open_with)
+            },
         )
 
         null -> Unit
@@ -223,4 +238,7 @@ private fun UiEvent.message(context: Context): String = when (this) {
     }
     UiEvent.ClipboardCleared -> context.getString(R.string.event_clipboard_cleared)
     is UiEvent.LoadFailed -> context.getString(R.string.event_load_failed, context.getString(kind.labelRes()))
+    is UiEvent.OpenFailed -> context.getString(R.string.event_open_failed, context.getString(kind.labelRes()))
+    UiEvent.NoHandler -> context.getString(R.string.event_no_handler)
+    UiEvent.InstallPermissionRequired -> context.getString(R.string.event_install_permission)
 }

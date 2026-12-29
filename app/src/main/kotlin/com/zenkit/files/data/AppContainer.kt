@@ -12,6 +12,7 @@ class AppContainer(context: Context) {
     val fileSystem: FileSystem = LocalFileSystem()
     val fileManager: FileManager = FileManager(fileSystem)
     val scanner: StorageScanner = StorageScanner(fileSystem)
+    val opener: FileOpener = AndroidFileOpener(appContext)
 
     fun hasAccess(): Boolean = StorageAccess.hasAccess(appContext)
 }

@@ -6,12 +6,15 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.zenkit.files.data.AppContainer
+import com.zenkit.files.data.OpenResult
 import com.zenkit.files.domain.CategoryAnalyzer
 import com.zenkit.files.domain.CategorySummary
 import com.zenkit.files.domain.ClipboardMode
 import com.zenkit.files.domain.ClipboardState
 import com.zenkit.files.domain.ErrorKind
+import com.zenkit.files.domain.FileClassifier
 import com.zenkit.files.domain.FileEntry
+import com.zenkit.files.domain.FileKind
 import com.zenkit.files.domain.FileOpException
 import com.zenkit.files.domain.FileSearch
 import com.zenkit.files.domain.FileSorter
@@ -79,6 +82,9 @@ sealed interface UiEvent {
     data class ClipboardSet(val mode: ClipboardMode, val count: Int) : UiEvent
     data object ClipboardCleared : UiEvent
     data class LoadFailed(val kind: ErrorKind) : UiEvent
+    data class OpenFailed(val kind: ErrorKind) : UiEvent
+    data object NoHandler : UiEvent
+    data object InstallPermissionRequired : UiEvent
 }
 
 data class HomeUiState(
@@ -273,6 +279,39 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
                 ),
                 category = newCategory,
             )
+        }
+    }
+
+    // ---------- 打开文件与安装 APK ----------
+
+    /** 普通点击条目：目录进入浏览，安装包触发安装，其余文件交给第三方应用打开。 */
+    fun openEntry(entry: FileEntry) {
+        if (entry.isDirectory) {
+            openDirectory(entry.path)
+            return
+        }
+        if (FileClassifier.kindOf(entry) == FileKind.APK) {
+            installApk(entry)
+        } else {
+            openWith(entry)
+        }
+    }
+
+    private fun openWith(entry: FileEntry) {
+        when (val result = container.opener.open(entry)) {
+            OpenResult.Opened -> Unit
+            OpenResult.NoHandler -> _events.tryEmit(UiEvent.NoHandler)
+            OpenResult.InstallPermissionRequired -> _events.tryEmit(UiEvent.InstallPermissionRequired)
+            is OpenResult.Failed -> _events.tryEmit(UiEvent.OpenFailed(result.kind))
+        }
+    }
+
+    private fun installApk(entry: FileEntry) {
+        when (val result = container.opener.installApk(entry)) {
+            OpenResult.Opened -> Unit
+            OpenResult.NoHandler -> _events.tryEmit(UiEvent.NoHandler)
+            OpenResult.InstallPermissionRequired -> _events.tryEmit(UiEvent.InstallPermissionRequired)
+            is OpenResult.Failed -> _events.tryEmit(UiEvent.OpenFailed(result.kind))
         }
     }
 
