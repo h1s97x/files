@@ -46,8 +46,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zenkit.files.R
-import com.zenkit.files.domain.FileSorter
 import com.zenkit.files.domain.FileSizeFormat
+import com.zenkit.files.domain.FileSorter
 import com.zenkit.files.domain.HomeCategory
 import com.zenkit.files.domain.StorageScanner
 import com.zenkit.files.ui.components.ClipboardBar

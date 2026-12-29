@@ -11,9 +11,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zenkit.common.designsystem.ZenKitTheme
@@ -137,29 +137,27 @@ data class KindTone(
 )
 
 /** 每种文件类型 / 首页分类对应的图标底色与前景色。 */
-fun kindTone(kind: FileKind, palette: FilesPalette): KindTone {
-    return if (palette.isDark) {
-        when (kind) {
-            FileKind.FOLDER -> KindTone(Color(0xFF3E2A18), Color(0xFFFFB46C))
-            FileKind.IMAGE -> KindTone(Color(0xFF1C3A2B), Color(0xFF6FD69B))
-            FileKind.VIDEO -> KindTone(Color(0xFF2C2747), Color(0xFFB0A2FF))
-            FileKind.AUDIO -> KindTone(Color(0xFF40242F), Color(0xFFFF8FB4))
-            FileKind.DOCUMENT -> KindTone(Color(0xFF1E3147), Color(0xFF7BB8FF))
-            FileKind.ARCHIVE -> KindTone(Color(0xFF3E3418), Color(0xFFE6C45C))
-            FileKind.APK -> KindTone(Color(0xFF163A37), Color(0xFF5ED5C9))
-            FileKind.OTHER -> KindTone(Color(0xFF303237), Color(0xFFA9ABB2))
-        }
-    } else {
-        when (kind) {
-            FileKind.FOLDER -> KindTone(Color(0xFFFFE7CE), Color(0xFFC25C06))
-            FileKind.IMAGE -> KindTone(Color(0xFFD9F3E2), Color(0xFF197A4A))
-            FileKind.VIDEO -> KindTone(Color(0xFFE5DFFB), Color(0xFF5540B5))
-            FileKind.AUDIO -> KindTone(Color(0xFFFCDEE9), Color(0xFFAE3567))
-            FileKind.DOCUMENT -> KindTone(Color(0xFFD9E9FB), Color(0xFF1F5CA5))
-            FileKind.ARCHIVE -> KindTone(Color(0xFFFBF0CF), Color(0xFF866010))
-            FileKind.APK -> KindTone(Color(0xFFD2F0EC), Color(0xFF0C766C))
-            FileKind.OTHER -> KindTone(Color(0xFFEAECEF), Color(0xFF5A5D63))
-        }
+fun kindTone(kind: FileKind, palette: FilesPalette): KindTone = if (palette.isDark) {
+    when (kind) {
+        FileKind.FOLDER -> KindTone(Color(0xFF3E2A18), Color(0xFFFFB46C))
+        FileKind.IMAGE -> KindTone(Color(0xFF1C3A2B), Color(0xFF6FD69B))
+        FileKind.VIDEO -> KindTone(Color(0xFF2C2747), Color(0xFFB0A2FF))
+        FileKind.AUDIO -> KindTone(Color(0xFF40242F), Color(0xFFFF8FB4))
+        FileKind.DOCUMENT -> KindTone(Color(0xFF1E3147), Color(0xFF7BB8FF))
+        FileKind.ARCHIVE -> KindTone(Color(0xFF3E3418), Color(0xFFE6C45C))
+        FileKind.APK -> KindTone(Color(0xFF163A37), Color(0xFF5ED5C9))
+        FileKind.OTHER -> KindTone(Color(0xFF303237), Color(0xFFA9ABB2))
+    }
+} else {
+    when (kind) {
+        FileKind.FOLDER -> KindTone(Color(0xFFFFE7CE), Color(0xFFC25C06))
+        FileKind.IMAGE -> KindTone(Color(0xFFD9F3E2), Color(0xFF197A4A))
+        FileKind.VIDEO -> KindTone(Color(0xFFE5DFFB), Color(0xFF5540B5))
+        FileKind.AUDIO -> KindTone(Color(0xFFFCDEE9), Color(0xFFAE3567))
+        FileKind.DOCUMENT -> KindTone(Color(0xFFD9E9FB), Color(0xFF1F5CA5))
+        FileKind.ARCHIVE -> KindTone(Color(0xFFFBF0CF), Color(0xFF866010))
+        FileKind.APK -> KindTone(Color(0xFFD2F0EC), Color(0xFF0C766C))
+        FileKind.OTHER -> KindTone(Color(0xFFEAECEF), Color(0xFF5A5D63))
     }
 }
 

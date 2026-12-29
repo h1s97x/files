@@ -15,6 +15,7 @@ import java.io.File
 sealed interface OpenResult {
     data object Opened : OpenResult
     data object NoHandler : OpenResult
+
     /** 已跳转到「安装未知应用」授权页，用户授权后需再次点击安装。 */
     data object InstallPermissionRequired : OpenResult
     data class Failed(val kind: ErrorKind) : OpenResult

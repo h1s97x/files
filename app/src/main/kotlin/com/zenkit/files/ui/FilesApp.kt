@@ -34,8 +34,8 @@ import com.zenkit.files.ui.components.DeleteConfirmDialog
 import com.zenkit.files.ui.components.DetailsDialog
 import com.zenkit.files.ui.components.NameInputDialog
 import com.zenkit.files.ui.components.OperationDialog
-import com.zenkit.files.ui.components.labelRes
 import com.zenkit.files.ui.components.kind
+import com.zenkit.files.ui.components.labelRes
 
 private enum class ScreenKind { Home, Browser, Category, Search, Trash }
 
