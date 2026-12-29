@@ -16,6 +16,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -102,6 +104,7 @@ import com.zenkit.files.domain.SortField
 import com.zenkit.files.domain.SortOrder
 import com.zenkit.files.domain.SortSpec
 import com.zenkit.files.domain.StorageStats
+import com.zenkit.files.domain.ZipArchive
 import com.zenkit.files.ui.NameIssue
 import com.zenkit.files.ui.OpKind
 import com.zenkit.files.ui.OperationUiState
@@ -1426,6 +1429,163 @@ private fun AppearancePill(
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+// ---------- 压缩包查看 ----------
+
+@Composable
+fun ArchiveDialog(
+    overlay: Overlay.Archive,
+    onExtract: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalFilesPalette.current
+    val listing = overlay.listing
+    AlertDialog(
+        onDismissRequest = { if (!overlay.extracting) onDismiss() },
+        title = {
+            Text(
+                text = overlay.entry.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = palette.text,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                when {
+                    overlay.loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = palette.accent,
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.archive_loading),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.muted,
+                        )
+                    }
+
+                    overlay.error != null -> Text(
+                        text = stringResource(overlay.error.labelRes()),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.danger,
+                    )
+
+                    listing == null || listing.entries.isEmpty() -> Text(
+                        text = stringResource(R.string.archive_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.muted,
+                    )
+
+                    else -> Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        listing.entries.forEach { item ->
+                            val label = item.name.trimEnd('/').substringAfterLast('/').ifEmpty { item.name }
+                            val sub = when {
+                                !item.isSafe -> stringResource(R.string.archive_unsafe)
+                                item.isDirectory -> stringResource(R.string.kind_folder)
+                                else -> FileSizeFormat.format(item.size)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(FilesShapes.Inner)
+                                        .background(palette.surfaceAlt),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    FilesIcon(
+                                        kind = if (item.isDirectory) FilesIconKind.Folder else FilesIconKind.File,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
+                                        tint = if (item.isSafe) palette.muted else palette.danger,
+                                        strokeWidth = 1.8.dp,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (item.isSafe) palette.text else palette.danger,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (item.isSafe) palette.muted else palette.danger,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        if (listing.truncated) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = stringResource(R.string.archive_truncated, ZipArchive.MAX_ENTRIES),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.muted,
+                            )
+                        }
+                    }
+                }
+                if (overlay.extracting) {
+                    Spacer(Modifier.height(14.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = palette.accent,
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.archive_extracting),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.muted,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!overlay.loading && overlay.error == null && listing != null && !overlay.extracting) {
+                    TextButton(
+                        onClick = onExtract,
+                        colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
+                    ) {
+                        Text(text = stringResource(R.string.archive_extract), fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    enabled = !overlay.extracting,
+                    colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
+                ) {
+                    Text(text = stringResource(R.string.details_close), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        },
+        containerColor = palette.surface,
+        titleContentColor = palette.text,
+        textContentColor = palette.body,
+    )
 }
 
 // ---------- 排序文案 ----------

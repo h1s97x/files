@@ -26,6 +26,7 @@ import com.zenkit.files.data.StorageAccess
 import com.zenkit.files.domain.ClipboardMode
 import com.zenkit.files.domain.ErrorKind
 import com.zenkit.files.ui.components.AppearanceDialog
+import com.zenkit.files.ui.components.ArchiveDialog
 import com.zenkit.files.ui.components.DeleteConfirmDialog
 import com.zenkit.files.ui.components.DetailsDialog
 import com.zenkit.files.ui.components.NameInputDialog
@@ -210,6 +211,12 @@ fun FilesApp(
             onDismiss = viewModel::dismissOverlay,
         )
 
+        is Overlay.Archive -> ArchiveDialog(
+            overlay = overlay,
+            onExtract = viewModel::extractArchive,
+            onDismiss = viewModel::dismissOverlay,
+        )
+
         null -> Unit
     }
 
@@ -251,4 +258,10 @@ private fun UiEvent.message(context: Context): String = when (this) {
     is UiEvent.OpenFailed -> context.getString(R.string.event_open_failed, context.getString(kind.labelRes()))
     UiEvent.NoHandler -> context.getString(R.string.event_no_handler)
     UiEvent.InstallPermissionRequired -> context.getString(R.string.event_install_permission)
+    is UiEvent.Extracted -> if (summary.failed > 0 || summary.skippedUnsafe > 0) {
+        context.getString(R.string.event_extracted_partial, summary.extractedFiles, folderName, summary.skippedUnsafe, summary.failed)
+    } else {
+        context.getString(R.string.event_extracted, summary.extractedFiles, folderName)
+    }
+    is UiEvent.ExtractFailed -> context.getString(R.string.event_extract_failed, context.getString(kind.labelRes()))
 }

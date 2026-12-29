@@ -8,11 +8,13 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.zenkit.files.data.AppContainer
 import com.zenkit.files.data.OpenResult
 import com.zenkit.files.domain.AppearanceSettings
+import com.zenkit.files.domain.ArchiveListing
 import com.zenkit.files.domain.CategoryAnalyzer
 import com.zenkit.files.domain.CategorySummary
 import com.zenkit.files.domain.ClipboardMode
 import com.zenkit.files.domain.ClipboardState
 import com.zenkit.files.domain.ErrorKind
+import com.zenkit.files.domain.ExtractSummary
 import com.zenkit.files.domain.FileClassifier
 import com.zenkit.files.domain.FileEntry
 import com.zenkit.files.domain.FileKind
@@ -21,6 +23,7 @@ import com.zenkit.files.domain.FileSearch
 import com.zenkit.files.domain.FileSorter
 import com.zenkit.files.domain.FontScaleOption
 import com.zenkit.files.domain.HomeCategory
+import com.zenkit.files.domain.MimeTypes
 import com.zenkit.files.domain.NameError
 import com.zenkit.files.domain.PathCrumb
 import com.zenkit.files.domain.PathUtils
@@ -32,6 +35,8 @@ import com.zenkit.files.domain.StorageIndex
 import com.zenkit.files.domain.StorageScanner
 import com.zenkit.files.domain.StorageStats
 import com.zenkit.files.domain.ThemeMode
+import com.zenkit.files.domain.ZipArchive
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -43,6 +48,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.coroutines.coroutineContext
 
@@ -72,6 +78,14 @@ sealed interface Overlay {
     ) : Overlay
 
     data object Appearance : Overlay
+
+    data class Archive(
+        val entry: FileEntry,
+        val listing: ArchiveListing? = null,
+        val loading: Boolean = true,
+        val error: ErrorKind? = null,
+        val extracting: Boolean = false,
+    ) : Overlay
 }
 
 sealed interface UiEvent {
@@ -93,6 +107,8 @@ sealed interface UiEvent {
     data class OpenFailed(val kind: ErrorKind) : UiEvent
     data object NoHandler : UiEvent
     data object InstallPermissionRequired : UiEvent
+    data class Extracted(val folderName: String, val summary: ExtractSummary) : UiEvent
+    data class ExtractFailed(val kind: ErrorKind) : UiEvent
 }
 
 data class HomeUiState(
@@ -193,6 +209,7 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
     private var searchJob: Job? = null
     private var operationJob: Job? = null
     private var detailsJob: Job? = null
+    private var archiveJob: Job? = null
 
     @Volatile
     private var cancelOperation = false
@@ -310,8 +327,79 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
         }
         if (FileClassifier.kindOf(entry) == FileKind.APK) {
             installApk(entry)
+        } else if (MimeTypes.isZip(entry.name)) {
+            openArchive(entry)
         } else {
             openWith(entry)
+        }
+    }
+
+    // ---------- 压缩包查看与解压 ----------
+
+    fun openArchive(entry: FileEntry) {
+        archiveJob?.cancel()
+        val exists = File(entry.path).exists()
+        _state.update {
+            it.copy(
+                overlay = Overlay.Archive(
+                    entry = entry,
+                    loading = exists,
+                    error = if (exists) null else ErrorKind.NOT_FOUND,
+                ),
+            )
+        }
+        if (!exists) return
+        archiveJob = viewModelScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) { ZipArchive.list(entry.path) }
+            }
+            _state.update { s ->
+                val overlay = s.overlay
+                if (overlay !is Overlay.Archive || overlay.entry.path != entry.path) return@update s
+                result.fold(
+                    onSuccess = { s.copy(overlay = overlay.copy(listing = it, loading = false, error = null)) },
+                    onFailure = { s.copy(overlay = overlay.copy(loading = false, error = ErrorKind.IO_ERROR)) },
+                )
+            }
+        }
+    }
+
+    fun extractArchive() {
+        val overlay = _state.value.overlay as? Overlay.Archive ?: return
+        if (overlay.loading || overlay.listing == null || overlay.extracting) return
+        if (archiveJob?.isActive == true) return
+        val entry = overlay.entry
+        archiveJob = viewModelScope.launch {
+            _state.update { s ->
+                val o = s.overlay
+                if (o is Overlay.Archive && o.entry.path == entry.path) {
+                    s.copy(overlay = o.copy(extracting = true))
+                } else {
+                    s
+                }
+            }
+            val archive = File(entry.path)
+            val parent = archive.parentFile
+            if (!archive.exists() || parent == null || !parent.exists()) {
+                _state.update { s -> if (s.overlay is Overlay.Archive) s.copy(overlay = null) else s }
+                _events.tryEmit(UiEvent.ExtractFailed(ErrorKind.NOT_FOUND))
+                return@launch
+            }
+            val baseName = entry.name.substringBeforeLast('.', entry.name).ifBlank { entry.name }
+            val existing = parent.list()?.toList().orEmpty()
+            val folderName = PathUtils.uniqueName(baseName, isDirectory = true, existing = existing)
+            val dest = File(parent, folderName)
+            val summary = runCatching {
+                withContext(Dispatchers.IO) { ZipArchive.extract(entry.path, dest.absolutePath) }
+            }.getOrNull()
+            if (summary == null) dest.deleteRecursively()
+            _state.update { s -> if (s.overlay is Overlay.Archive) s.copy(overlay = null) else s }
+            if (summary == null) {
+                _events.tryEmit(UiEvent.ExtractFailed(ErrorKind.IO_ERROR))
+            } else {
+                _events.tryEmit(UiEvent.Extracted(folderName, summary))
+                afterMutation()
+            }
         }
     }
 
@@ -819,6 +907,9 @@ class FilesViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun dismissOverlay() {
+        val overlay = _state.value.overlay
+        if (overlay is Overlay.Archive && overlay.extracting) return
+        archiveJob?.cancel()
         detailsJob?.cancel()
         _state.update { it.copy(overlay = null) }
     }
