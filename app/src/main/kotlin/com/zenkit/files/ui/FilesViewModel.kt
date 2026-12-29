@@ -961,11 +961,24 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
             } finally {
                 _state.update { it.copy(operation = null) }
             }
+            // 剪切被取消时保留「失败项 + 尚未处理且源仍存在」的条目；已跳过项与已移动项不再保留。
+            val remainingCut = if (result.cancelled) {
+                val failed = result.failures.mapTo(HashSet()) { it.path }
+                val skipped = result.skipped.mapTo(HashSet()) { it.source }
+                clip.paths.filter { raw ->
+                    val path = PathUtils.normalize(raw)
+                    path in failed || (path !in skipped && runCatching {
+                        container.fileSystem.stat(path) != null
+                    }.getOrDefault(false))
+                }
+            } else {
+                result.failures.map { it.path }
+            }
             _state.update { s ->
                 // 复制：全部成功则清空剪贴板，否则保留以便重试。
                 // 剪切：只保留失败项（已移动/已跳过的无需再次剪切），全部成功则清空。
                 val remaining = when {
-                    clip.mode == ClipboardMode.CUT -> result.failures.map { it.path }
+                    clip.mode == ClipboardMode.CUT -> remainingCut
                     result.failures.isNotEmpty() || result.cancelled -> clip.paths
                     else -> emptyList()
                 }

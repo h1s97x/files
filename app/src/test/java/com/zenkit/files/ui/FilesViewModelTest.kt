@@ -28,6 +28,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -84,9 +85,24 @@ class FilesViewModelTest {
         }
     }
 
-    private class FakeDeps(fs: FakeFileSystem, slowList: Boolean = false) : AppDependencies {
+    private class SlowMoveFileSystem(private val delegate: FakeFileSystem) : FileSystem by delegate {
+        override suspend fun moveTo(source: String, destination: String) {
+            if (source == "/storage/a.txt") kotlinx.coroutines.delay(100)
+            delegate.moveTo(source, destination)
+        }
+    }
+
+    private class FakeDeps(
+        fs: FakeFileSystem,
+        slowList: Boolean = false,
+        slowMove: Boolean = false,
+    ) : AppDependencies {
         override val storageRoot: String = "/storage"
-        override val fileSystem: FileSystem = if (slowList) SlowListFileSystem(fs) else fs
+        override val fileSystem: FileSystem = when {
+            slowMove -> SlowMoveFileSystem(fs)
+            slowList -> SlowListFileSystem(fs)
+            else -> fs
+        }
         override val fileManager: FileManager = FileManager(fileSystem)
         override val scanner: StorageScanner = StorageScanner(fileSystem)
         override val opener: FakeOpener = FakeOpener()
@@ -111,11 +127,12 @@ class FilesViewModelTest {
     private fun vmTest(
         fs: FakeFileSystem = defaultFs(),
         slowList: Boolean = false,
+        slowMove: Boolean = false,
         block: suspend TestScope.(Harness) -> Unit,
     ) = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
-            val harness = Harness(FakeDeps(fs, slowList), fs)
+            val harness = Harness(FakeDeps(fs, slowList, slowMove), fs)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                 harness.vm.events.collect { harness.events += it }
             }
@@ -400,6 +417,40 @@ class FilesViewModelTest {
         } finally {
             zip.delete()
         }
+    }
+
+    @Test
+    fun cancelledCutPasteKeepsUnfinishedItemsInClipboard() = vmTest(slowMove = true) { h ->
+        advanceUntilIdle()
+        h.vm.openRoot()
+        advanceUntilIdle()
+        h.vm.copyPaths(listOf("/storage/a.txt", "/storage/b.txt"), ClipboardMode.CUT)
+        h.vm.openDirectory("/storage/docs")
+        advanceUntilIdle()
+
+        h.vm.paste("/storage/docs")
+        runCurrent()
+        h.vm.cancelOperation()
+        advanceUntilIdle()
+        awaitUntil { h.events.any { it is UiEvent.PasteFinished } }
+
+        assertEquals(
+            UiEvent.PasteFinished(
+                mode = ClipboardMode.CUT,
+                succeeded = 1,
+                skipped = 0,
+                failed = 0,
+                firstError = null,
+                cancelled = true,
+            ),
+            h.events.filterIsInstance<UiEvent.PasteFinished>().single(),
+        )
+        assertTrue(h.fs.exists("/storage/docs/a.txt"))
+        assertFalse(h.fs.exists("/storage/a.txt"))
+        assertTrue(h.fs.exists("/storage/b.txt"))
+        assertEquals(ClipboardMode.CUT, h.vm.state.value.clipboard?.mode)
+        assertEquals(listOf("/storage/b.txt"), h.vm.state.value.clipboard?.paths)
+        assertNull(h.vm.state.value.operation)
     }
 
     @Test
