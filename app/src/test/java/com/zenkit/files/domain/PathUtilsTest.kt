@@ -130,4 +130,25 @@ class PathUtilsTest {
     fun downloadDirIsUnderRoot() {
         assertEquals("/storage/emulated/0/Download", PathUtils.downloadDir("/storage/emulated/0"))
     }
+
+    @Test
+    fun normalizeRelativePathsAndEscapingJoins() {
+        assertEquals("", PathUtils.normalize(""))
+        assertEquals(".", PathUtils.normalize("./"))
+        assertEquals("b", PathUtils.normalize("./a/../b/"))
+        assertEquals("../b", PathUtils.normalize("a/../../b"))
+        assertEquals("..", PathUtils.normalize(".."))
+        assertEquals("/b", PathUtils.join("/a", "../b"))
+    }
+
+    @Test
+    fun parentAndNameEdgeCases() {
+        assertEquals("a", PathUtils.parent("a/b"))
+        assertNull(PathUtils.parent("a"))
+        assertNull(PathUtils.parent("."))
+        assertEquals("b.txt", PathUtils.nameOf("C:\\a\\b.txt"))
+        assertEquals("", PathUtils.nameOf("."))
+        assertTrue(PathUtils.isRoot("/"))
+        assertTrue(PathUtils.isRoot("C:/"))
+    }
 }

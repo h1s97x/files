@@ -65,4 +65,32 @@ class RecentFilesTest {
         assertTrue(RecentFiles.decode(null).isEmpty())
         assertTrue(RecentFiles.decode("").isEmpty())
     }
+
+    @Test
+    fun decodeDeduplicatesAndSkipsInvalidLines() {
+        val raw = listOf(
+            "5\t/storage/a.txt",
+            "9\t/storage/a.txt",
+            "2\t/",
+            "3\t",
+            "x\t/storage/d.txt",
+            "1\trelative.txt",
+            "1\t/storage/b.txt",
+        ).joinToString("\n")
+        val decoded = RecentFiles.decode(raw)
+        assertEquals(listOf("/storage/a.txt", "/storage/b.txt"), decoded.map { it.path })
+        assertEquals(5L, decoded.first().openedAt)
+        assertEquals(listOf("a.txt", "b.txt"), decoded.map { it.name })
+    }
+
+    @Test
+    fun decodeCapsToNewestItems() {
+        val raw = (0 until 12).joinToString("\n") { "${100 + it}\t/storage/f$it.txt" }
+        val decoded = RecentFiles.decode(raw)
+        assertEquals(RecentFiles.MAX_ITEMS, decoded.size)
+        assertEquals("/storage/f11.txt", decoded.first().path)
+        assertEquals("/storage/f4.txt", decoded.last().path)
+        assertTrue(decoded.none { it.name == "f3.txt" })
+        assertEquals("", RecentFiles.encode(emptyList()))
+    }
 }

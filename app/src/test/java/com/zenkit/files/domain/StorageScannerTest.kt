@@ -115,6 +115,32 @@ class StorageScannerTest {
     }
 
     @Test
+    fun indexMissingRootAndZeroLimitAreHandled() = runBlocking {
+        val missing = StorageScanner(FakeFileSystem()).index("/not-there")
+        assertTrue(missing.files.isEmpty())
+        assertFalse(missing.truncated)
+
+        val zero = StorageScanner(tree()).index(root, maxFiles = 0)
+        assertTrue(zero.files.isEmpty())
+        assertTrue(zero.truncated)
+    }
+
+    @Test
+    fun searchOnEmptyTreeAndCancellation() = runBlocking {
+        val emptyFs = FakeFileSystem().dir(root)
+        val scanner = StorageScanner(emptyFs)
+        val empty = scanner.search(root, "a")
+        assertTrue(empty.entries.isEmpty())
+        assertFalse(empty.truncated)
+
+        val callsAfterEmpty = emptyFs.listCalls.size
+        val cancelled = scanner.search(root, "a", isCancelled = { true })
+        assertTrue(cancelled.entries.isEmpty())
+        assertTrue(cancelled.truncated)
+        assertEquals(callsAfterEmpty, emptyFs.listCalls.size)
+    }
+
+    @Test
     fun filterReturnsCategoryMembers() = runBlocking {
         val fs = tree()
         val scanner = StorageScanner(fs)

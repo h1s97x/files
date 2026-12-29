@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class TrashManagerTest {
@@ -184,6 +185,81 @@ class TrashManagerTest {
         assertTrue(result.failures.isEmpty())
         assertEquals(1, manager.list().size)
         assertFalse(base.exists("/storage/a.txt"))
+    }
+
+    @Test
+    fun moveToTrashEmptyListIsNoOp() = runBlocking {
+        val manager = TrashManager(FakeFileSystem().dir("/storage"), "/storage/trash", MemStore()) { 1L }
+        val result = manager.moveToTrash(emptyList())
+        assertNull(result.batchId)
+        assertEquals(0, result.moved)
+        assertTrue(result.failures.isEmpty())
+        assertTrue(manager.list().isEmpty())
+    }
+
+    @Test
+    fun restoreUnknownOrMissingStoredItemReportsNotFound() = runBlocking {
+        val fs = FakeFileSystem()
+            .dir("/storage")
+            .dir("/storage/trash")
+            .file("/storage/a.txt")
+        val manager = TrashManager(fs, "/storage/trash", MemStore()) { 5000L }
+
+        val unknown = manager.restoreItem("no-such-batch", "item_0")
+        assertEquals(0, unknown.restored)
+        assertEquals(ErrorKind.NOT_FOUND, unknown.failures.single().kind)
+        val emptyBatch = manager.restoreBatch("no-such-batch")
+        assertEquals(0, emptyBatch.restored)
+        assertTrue(emptyBatch.failures.isEmpty())
+
+        val batchId = assertNotNull(manager.moveToTrash(listOf("/storage/a.txt")).batchId)
+        val item = manager.list().single()
+        fs.delete(manager.storedPath(item))
+        val missing = manager.restoreBatch(batchId)
+        assertEquals(0, missing.restored)
+        assertEquals(ErrorKind.NOT_FOUND, missing.failures.single().kind)
+        assertEquals("/storage/a.txt", missing.failures.single().path)
+        assertTrue(manager.list().isEmpty())
+    }
+
+    @Test
+    fun clearAllKeepsItemsThatFailToDelete() = runBlocking {
+        val fs = FakeFileSystem()
+            .dir("/storage")
+            .dir("/storage/trash")
+            .file("/storage/a.txt")
+            .file("/storage/b.txt")
+        val manager = TrashManager(fs, "/storage/trash", MemStore()) { 6000L }
+        manager.moveToTrash(listOf("/storage/a.txt", "/storage/b.txt"))
+        val items = manager.list()
+        val a = items.first { it.originalPath == "/storage/a.txt" }
+        val b = items.first { it.originalPath == "/storage/b.txt" }
+        fs.failDelete[manager.storedPath(b)] = ErrorKind.PERMISSION_DENIED
+
+        val removed = manager.clearAll()
+        assertEquals(1, removed)
+        assertEquals(listOf(b.id), manager.list().map { it.id })
+        assertFalse(fs.exists(manager.storedPath(a)))
+        assertTrue(fs.exists(manager.storedPath(b)))
+    }
+
+    @Test
+    fun restoreMoveFailureKeepsEntryInTrash() = runBlocking {
+        val fs = FakeFileSystem()
+            .dir("/storage")
+            .dir("/storage/trash")
+            .file("/storage/a.txt")
+        val manager = TrashManager(fs, "/storage/trash", MemStore()) { 7000L }
+        val batchId = assertNotNull(manager.moveToTrash(listOf("/storage/a.txt")).batchId)
+        val item = manager.list().single()
+        fs.failMove[manager.storedPath(item)] = ErrorKind.PERMISSION_DENIED
+
+        val result = manager.restoreBatch(batchId)
+        assertEquals(0, result.restored)
+        assertEquals(ErrorKind.PERMISSION_DENIED, result.failures.single().kind)
+        assertEquals(1, manager.list().size)
+        assertTrue(fs.exists(manager.storedPath(item)))
+        assertFalse(fs.exists("/storage/a.txt"))
     }
 
     @Test

@@ -118,5 +118,25 @@ class ZipArchiveTest {
         val broken = File(dir, "broken.zip")
         broken.writeText("not a zip")
         assertFailsWith<IOException> { ZipArchive.list(broken.path) }
+        assertFailsWith<IOException> { ZipArchive.extract(broken.path, File(dir, "out").path) }
+    }
+
+    @Test
+    fun extractNormalizesBackslashesAndHandlesEmptyArchive() = withTempDir { dir ->
+        val zip = File(dir, "win.zip")
+        buildZip(zip, listOf("dir\\sub\\a.txt" to "ok"))
+        val dest = File(dir, "nested/out")
+        val summary = ZipArchive.extract(zip.path, dest.path)
+        assertEquals(1, summary.extractedFiles)
+        assertEquals(0, summary.skippedUnsafe)
+        assertEquals(0, summary.failed)
+        assertEquals("ok", File(dest, "dir/sub/a.txt").readText())
+
+        val emptyZip = File(dir, "empty.zip")
+        buildZip(emptyZip, emptyList())
+        val emptyDest = File(dir, "empty-out")
+        val empty = ZipArchive.extract(emptyZip.path, emptyDest.path)
+        assertEquals(ExtractSummary(0, 0, 0, 0), empty)
+        assertTrue(emptyDest.isDirectory)
     }
 }
