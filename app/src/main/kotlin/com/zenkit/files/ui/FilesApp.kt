@@ -211,9 +211,7 @@ fun FilesApp(
                 null
             } else {
                 {
-                    val entry = overlay.entry
-                    viewModel.openEntry(entry)
-                    viewModel.dismissOverlay()
+                    viewModel.openEntryFromDetails(overlay.entry)
                 }
             },
             openLabel = when (overlay.entry.kind()) {

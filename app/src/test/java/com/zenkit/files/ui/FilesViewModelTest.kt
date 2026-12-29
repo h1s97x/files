@@ -341,6 +341,44 @@ class FilesViewModelTest {
     }
 
     @Test
+    fun openEntryFromDetailsKeepsArchiveOverlayAndOpensOtherFiles() = vmTest { h ->
+        advanceUntilIdle()
+        val zip = java.io.File.createTempFile("sample", ".zip")
+        try {
+            java.util.zip.ZipOutputStream(zip.outputStream()).use { out ->
+                out.putNextEntry(java.util.zip.ZipEntry("docs/hello.txt"))
+                out.write("hello".toByteArray())
+                out.closeEntry()
+            }
+            val zipEntry = FileEntry(zip.absolutePath, zip.name, isDirectory = false, size = zip.length())
+            h.vm.showDetails(zipEntry)
+            assertIs<Overlay.Details>(h.vm.state.value.overlay)
+            advanceUntilIdle()
+
+            h.vm.openEntryFromDetails(zipEntry)
+            awaitUntil {
+                val overlay = h.vm.state.value.overlay
+                overlay is Overlay.Archive && !overlay.loading && overlay.listing != null && overlay.error == null
+            }
+            val archive = assertIs<Overlay.Archive>(h.vm.state.value.overlay)
+            assertEquals(listOf("docs/hello.txt"), archive.listing?.entries?.map { it.name })
+
+            h.vm.dismissOverlay()
+            assertNull(h.vm.state.value.overlay)
+
+            val doc = FileEntry("/storage/a.txt", "a.txt", isDirectory = false, size = 1L)
+            h.vm.showDetails(doc)
+            advanceUntilIdle()
+            h.vm.openEntryFromDetails(doc)
+            advanceUntilIdle()
+            assertNull(h.vm.state.value.overlay)
+            assertEquals("/storage/a.txt", h.vm.state.value.recent.firstOrNull()?.path)
+        } finally {
+            zip.delete()
+        }
+    }
+
+    @Test
     fun pasteCopiesAndClearsClipboardOnSuccess() = vmTest { h ->
         advanceUntilIdle()
         h.vm.openRoot()

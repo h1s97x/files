@@ -366,6 +366,12 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
 
     // ---------- 压缩包查看与解压 ----------
 
+    /** 详情对话框中的「打开 / 安装 / 查看压缩包」入口：先关闭详情弹窗，再执行打开动作。 */
+    fun openEntryFromDetails(entry: FileEntry) {
+        dismissOverlay()
+        openEntry(entry)
+    }
+
     fun openArchive(entry: FileEntry) {
         archiveJob?.cancel()
         val exists = File(entry.path).exists()
