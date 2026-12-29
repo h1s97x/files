@@ -288,6 +288,10 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
 
     private fun ensureIndex(force: Boolean = false) {
         if (!container.hasAccess()) return
+        if (!force && scanJob?.isActive == true && !indexStale) {
+            // 已有扫描在进行中（如启动时 onCreate 与 onResume 连续触发 refreshAccess），不重复启动
+            return
+        }
         if (!force && indexValid && !indexStale) {
             applyIndexToUi()
             return

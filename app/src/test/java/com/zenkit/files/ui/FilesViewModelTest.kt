@@ -73,15 +73,26 @@ class FilesViewModelTest {
         override fun installApk(entry: FileEntry): OpenResult = result
     }
 
-    private class FakeDeps(fs: FakeFileSystem) : AppDependencies {
+    private class SlowListFileSystem(private val delegate: FakeFileSystem) : FileSystem by delegate {
+        var rootListCalls = 0
+        override suspend fun list(directory: String): List<FileEntry> {
+            if (directory == "/storage") {
+                rootListCalls++
+                kotlinx.coroutines.delay(100)
+            }
+            return delegate.list(directory)
+        }
+    }
+
+    private class FakeDeps(fs: FakeFileSystem, slowList: Boolean = false) : AppDependencies {
         override val storageRoot: String = "/storage"
-        override val fileSystem: FileSystem = fs
-        override val fileManager: FileManager = FileManager(fs)
-        override val scanner: StorageScanner = StorageScanner(fs)
+        override val fileSystem: FileSystem = if (slowList) SlowListFileSystem(fs) else fs
+        override val fileManager: FileManager = FileManager(fileSystem)
+        override val scanner: StorageScanner = StorageScanner(fileSystem)
         override val opener: FakeOpener = FakeOpener()
         override val appearanceStore: MemAppearanceStore = MemAppearanceStore()
         override val recentFilesStore: MemRecentStore = MemRecentStore()
-        override val trashManager: TrashManager = TrashManager(fs, "/app/trash", MemTrashStore()) { 1000L }
+        override val trashManager: TrashManager = TrashManager(fileSystem, "/app/trash", MemTrashStore()) { 1000L }
         override fun hasAccess(): Boolean = true
     }
 
@@ -99,11 +110,12 @@ class FilesViewModelTest {
 
     private fun vmTest(
         fs: FakeFileSystem = defaultFs(),
+        slowList: Boolean = false,
         block: suspend TestScope.(Harness) -> Unit,
     ) = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
-            val harness = Harness(FakeDeps(fs), fs)
+            val harness = Harness(FakeDeps(fs, slowList), fs)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                 harness.vm.events.collect { harness.events += it }
             }
@@ -338,6 +350,18 @@ class FilesViewModelTest {
         val overlay = assertIs<Overlay.Archive>(h.vm.state.value.overlay)
         assertFalse(overlay.loading)
         assertEquals(ErrorKind.NOT_FOUND, overlay.error)
+    }
+
+    @Test
+    fun concurrentRefreshAccessDoesNotRestartRunningScan() = vmTest(slowList = true) { h ->
+        h.vm.refreshAccess()
+        h.vm.refreshAccess()
+        advanceUntilIdle()
+        val state = h.vm.state.value
+        assertTrue(state.hasAccess)
+        assertTrue(state.home.indexReady)
+        assertFalse(state.home.scanning)
+        assertEquals(1, (h.deps.fileSystem as SlowListFileSystem).rootListCalls)
     }
 
     @Test
