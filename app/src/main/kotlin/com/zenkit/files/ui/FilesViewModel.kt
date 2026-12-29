@@ -542,7 +542,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
 
     fun restoreTrashItem(item: TrashItem) {
         if (operationJob?.isActive == true) return
-        viewModelScope.launch {
+        operationJob = viewModelScope.launch {
             val result = try {
                 container.trashManager.restoreItem(item.batchId, item.id)
             } catch (_: Exception) {
@@ -565,7 +565,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
 
     fun restoreAllTrash() {
         if (operationJob?.isActive == true) return
-        viewModelScope.launch {
+        operationJob = viewModelScope.launch {
             val result = try {
                 container.trashManager.restoreAll()
             } catch (_: Exception) {
@@ -594,8 +594,9 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
 
     fun confirmClearTrash() {
         val overlay = _state.value.overlay as? Overlay.ClearTrashConfirm ?: return
+        if (operationJob?.isActive == true) return
         _state.update { s -> if (s.overlay is Overlay.ClearTrashConfirm) s.copy(overlay = null) else s }
-        viewModelScope.launch {
+        operationJob = viewModelScope.launch {
             val removed = runCatching { container.trashManager.clearAll() }.getOrDefault(0)
             _events.tryEmit(UiEvent.TrashCleared(removed))
             afterMutation()
@@ -1185,7 +1186,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
     /** 撤销最近一次删除（从回收站恢复该批次条目）。 */
     fun undoDelete(batchId: String) {
         if (batchId.isBlank() || operationJob?.isActive == true) return
-        viewModelScope.launch {
+        operationJob = viewModelScope.launch {
             val result = try {
                 container.trashManager.restoreBatch(batchId)
             } catch (_: Exception) {

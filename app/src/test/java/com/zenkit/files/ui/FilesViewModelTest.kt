@@ -420,6 +420,42 @@ class FilesViewModelTest {
     }
 
     @Test
+    fun repeatedUndoDeleteAndRestoreRunOnce() = vmTest(fs = defaultFs().file("/storage/c.txt")) { h ->
+        advanceUntilIdle()
+        h.vm.openRoot()
+        advanceUntilIdle()
+        val entry = assertNotNull(h.fs.entry("/storage/a.txt"))
+        h.vm.requestDelete(entry)
+        h.vm.confirmDelete()
+        awaitUntil { h.events.any { it is UiEvent.Deleted } }
+        val batchId = assertNotNull(h.events.filterIsInstance<UiEvent.Deleted>().single().batchId)
+
+        h.vm.undoDelete(batchId)
+        h.vm.undoDelete(batchId)
+        advanceUntilIdle()
+        assertEquals(1, h.events.count { it is UiEvent.RestoreFinished })
+        assertTrue(h.fs.exists("/storage/a.txt"))
+
+        h.deps.trashManager.moveToTrash(listOf("/storage/a.txt", "/storage/b.txt"))
+        h.vm.openTrash()
+        awaitUntil { h.vm.state.value.route == Route.Trash && h.vm.state.value.trash.items.size == 2 && !h.vm.state.value.trash.loading }
+        val item = h.vm.state.value.trash.items.first { it.originalPath == "/storage/a.txt" }
+        h.vm.restoreTrashItem(item)
+        h.vm.restoreTrashItem(item)
+        advanceUntilIdle()
+        assertEquals(2, h.events.count { it is UiEvent.RestoreFinished })
+        assertTrue(h.fs.exists("/storage/a.txt"))
+        awaitUntil { h.vm.state.value.trash.items.size == 1 && !h.vm.state.value.trash.loading }
+        // 操作进行中时其他复合操作（恢复 / 清空）同样被拒绝
+        h.vm.restoreAllTrash()
+        h.vm.restoreAllTrash()
+        advanceUntilIdle()
+        assertEquals(3, h.events.count { it is UiEvent.RestoreFinished })
+        assertTrue(h.fs.exists("/storage/b.txt"))
+        awaitUntil { h.vm.state.value.trash.items.isEmpty() && !h.vm.state.value.trash.loading && h.vm.state.value.trashCount == 0 }
+    }
+
+    @Test
     fun cancelledCutPasteKeepsUnfinishedItemsInClipboard() = vmTest(slowMove = true) { h ->
         advanceUntilIdle()
         h.vm.openRoot()
