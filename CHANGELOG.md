@@ -4,7 +4,28 @@ All notable changes to ZenKit Files will be documented in this file.
 
 The format is based on Keep a Changelog.
 
-## [Unreleased] — 视觉升级（ColorOS 17 风格）
+## [0.2.1] - 2026-12-29
+
+### Added
+
+- 无障碍语义补全：多选态文件行暴露 `selected` 状态，排序面板字段 / 顺序组使用 `selectableGroup`，排序胶囊补充 `Role.RadioButton` 与 `selected`，排序胶囊按钮朗读「排序方式：字段 · 顺序」；存储条提供已用百分比朗读与 `progressBarRangeInfo`，操作进度条提供进度语义；首页存储卡片 / 分类卡片、多选操作、面包屑、目录内搜索「取消」声明按钮角色；搜索框补充提示文案描述；名称输入错误提示使用 `liveRegion` 礼貌播报。
+- 名称输入框在输入 200 字符起显示 `已输入/255` 计数，输入上限与 `PathUtils.MAX_NAME_LENGTH`（255）统一。
+- 同目录刷新失败且已有可见列表时，通过 Snackbar 提示「刷新失败：原因」（`UiEvent.LoadFailed` / `event_load_failed`）。
+- 语义色 `accentText`（浅色 `#C2410C` / 深色 `#FF9A45`）与 `snackbarAction`（浅色 `#F9831F` / 深色 `#B83C0C`）。
+
+### Fixed
+
+- 同目录刷新或文件变更后重载时保留已有条目、搜索词与目录内搜索模式，不再闪回加载态与跳回顶部；已有列表时刷新失败保留旧内容，不再整页替换为错误页。
+- 名称对话框（新建 / 重命名）提交校验报错后，修改输入内容立即清除旧错误提示。
+- 深色模式浅底 Snackbar 操作文字对比度由约 1.75 提升至约 4.7。
+
+### Changed
+
+- 浅色 `muted` 由 `#8A8D93` 加深至 `#676C74`（对比度约 3.0 → 4.8），浅色 `danger` 由 `#E5484D` 加深至 `#C4363B`（约 3.6 → 4.9）；名称弹窗确定、详情关闭、操作进度百分比、目录内搜索取消、权限页「重新检查」改用 `accentText`。
+- 多选栏中「重命名」「详情」操作随单选 / 多选状态淡入 + 水平展开 / 收起过渡。
+- 版本号升至 0.2.1（versionCode 3）；新增 TODO.md 并同步 README / 执行计划验证结论。
+
+## [0.2.0] - 2026-12-28
 
 ### Changed
 
