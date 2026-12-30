@@ -22,11 +22,22 @@ object FileClassifier {
         "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "tbz2", "tbz", "txz", "iso",
     )
     private val apkExt = hashSetOf("apk", "apks", "xapk")
+    private val zipSplitPartRe = Regex("^.+\\.z\\d{2}$", RegexOption.IGNORE_CASE)
+    private val numberedPartRe = Regex("^.+\\.\\d{3,}$")
 
     fun extensionOf(name: String): String {
         val dot = name.lastIndexOf('.')
         if (dot <= 0 || dot == name.length - 1) return ""
         return name.substring(dot + 1).lowercase()
+    }
+
+    /** 分卷归档的后续分卷：`name.zip.002` 这类编号分卷，或传统 ZIP 的 `.z01` / `.z02`。 */
+    private fun isArchivePartName(name: String): Boolean {
+        if (zipSplitPartRe.matches(name)) return true
+        if (numberedPartRe.matches(name)) {
+            return extensionOf(name.substringBeforeLast('.')) in archiveExt
+        }
+        return false
     }
 
     fun kindOf(name: String, isDirectory: Boolean): FileKind {
@@ -38,7 +49,7 @@ object FileClassifier {
             in documentExt -> FileKind.DOCUMENT
             in archiveExt -> FileKind.ARCHIVE
             in apkExt -> FileKind.APK
-            else -> FileKind.OTHER
+            else -> if (isArchivePartName(name)) FileKind.ARCHIVE else FileKind.OTHER
         }
     }
 

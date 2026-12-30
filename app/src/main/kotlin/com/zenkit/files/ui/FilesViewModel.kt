@@ -273,6 +273,8 @@ data class FilesUiState(
     val canGoBack: Boolean get() = backStack.size > 1
 }
 
+private val NUMBERED_PART_NAME_RE = Regex("^.+\\.\\d{3,}$")
+
 class FilesViewModel(private val container: AppDependencies) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -663,7 +665,12 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
                 _events.tryEmit(UiEvent.ExtractFailed(ErrorKind.NOT_FOUND))
                 return@launch
             }
-            val baseName = entry.name.substringBeforeLast('.', entry.name).ifBlank { entry.name }
+            val rawName = if (NUMBERED_PART_NAME_RE.matches(entry.name)) {
+                entry.name.substringBeforeLast('.')
+            } else {
+                entry.name
+            }
+            val baseName = rawName.substringBeforeLast('.', rawName).ifBlank { rawName }
             val existing = parent.list()?.toList().orEmpty()
             val folderName = PathUtils.uniqueName(baseName, isDirectory = true, existing = existing)
             val dest = File(parent, folderName)

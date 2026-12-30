@@ -22,6 +22,11 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.channels.ClosedChannelException
+import java.nio.channels.FileChannel
+import java.nio.channels.NonWritableChannelException
+import java.nio.channels.SeekableByteChannel
 import java.nio.file.attribute.FileTime
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -81,24 +86,36 @@ object ZipArchive {
     private val XZ_MAGIC = byteArrayOf(0xFD.toByte(), 0x37, 0x7A, 0x58, 0x5A, 0x00)
     private val SUPPORTED_EXT = setOf("zip", "7z", "tar", "gz", "tgz", "bz2", "tbz2", "tbz", "xz", "txz")
     private val USTAR_MAGIC = "ustar".toByteArray(Charsets.US_ASCII)
+    private val ZIP_PART_RE = Regex("^.+\\.z(\\d{2})$", RegexOption.IGNORE_CASE)
+    private val NUMBERED_PART_RE = Regex("^.+\\.\\d{3,}$")
 
-    fun isSupportedName(name: String): Boolean =
-        FileClassifier.extensionOf(name) in SUPPORTED_EXT
+    /**
+     * 名称是否可能是支持的归档：普通扩展名、编号分卷 `*.001` / `*.002` 等（去掉数字后缀后仍是支持的归档扩展名），
+     * 或传统 ZIP 分卷 `.z01` / `.z02` 等。
+     */
+    fun isSupportedName(name: String): Boolean {
+        if (FileClassifier.extensionOf(name) in SUPPORTED_EXT) return true
+        if (ZIP_PART_RE.matches(name)) return true
+        if (NUMBERED_PART_RE.matches(name)) {
+            return FileClassifier.extensionOf(name.substringBeforeLast('.')) in SUPPORTED_EXT
+        }
+        return false
+    }
 
     fun list(archivePath: String, limit: Int = MAX_ENTRIES, password: String? = null): ArchiveListing {
-        val file = File(archivePath)
+        val source = ArchiveSource.of(File(archivePath))
         val effectivePassword = password?.takeIf { it.isNotEmpty() }
-        return when (val format = formatOf(file)) {
-            ArchiveFormat.ZIP -> listZip(file, limit, effectivePassword)
-            ArchiveFormat.SEVEN_Z -> listSevenZ(file, limit, effectivePassword)
+        return when (val format = formatOf(source)) {
+            ArchiveFormat.ZIP -> listZip(source, limit, effectivePassword)
+            ArchiveFormat.SEVEN_Z -> listSevenZ(source, limit, effectivePassword)
             ArchiveFormat.TAR, ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_XZ ->
-                listTar(file, limit, format)
-            ArchiveFormat.GZIP, ArchiveFormat.BZIP2, ArchiveFormat.XZ -> listCompressed(file, limit, format)
+                listTar(source, limit, format)
+            ArchiveFormat.GZIP, ArchiveFormat.BZIP2, ArchiveFormat.XZ -> listCompressed(source, limit, format)
         }
     }
 
-    private fun listZip(file: File, limit: Int, password: String?): ArchiveListing {
-        val zip = openZip(file, password)
+    private fun listZip(source: ArchiveSource, limit: Int, password: String?): ArchiveListing {
+        val zip = openZip(source.file, password)
         return zip.use {
             val encrypted = zip.isEncrypted
             val headers = zip.fileHeaders
@@ -130,8 +147,8 @@ object ZipArchive {
         }
     }
 
-    private fun listSevenZ(file: File, limit: Int, password: String?): ArchiveListing {
-        val seven = openSevenZ(file, password)
+    private fun listSevenZ(source: ArchiveSource, limit: Int, password: String?): ArchiveListing {
+        val seven = openSevenZ(source, password)
         return seven.use { archive ->
             val entries = ArrayList<ZipEntryInfo>()
             var truncated = false
@@ -166,10 +183,10 @@ object ZipArchive {
         }
     }
 
-    private fun listTar(file: File, limit: Int, format: ArchiveFormat): ArchiveListing {
+    private fun listTar(source: ArchiveSource, limit: Int, format: ArchiveFormat): ArchiveListing {
         val entries = ArrayList<ZipEntryInfo>()
         var truncated = false
-        openTarStream(file, format).use { tar ->
+        openTarStream(source, format).use { tar ->
             while (true) {
                 val entry = tar.nextEntry ?: break
                 if (entries.size >= limit) {
@@ -198,13 +215,13 @@ object ZipArchive {
         )
     }
 
-    private fun listCompressed(file: File, limit: Int, format: ArchiveFormat): ArchiveListing {
-        val name = compressedEntryName(file, compressedSuffix(format))
+    private fun listCompressed(source: ArchiveSource, limit: Int, format: ArchiveFormat): ArchiveListing {
+        val name = compressedEntryName(source.logicalName, compressedSuffix(format))
         val size = if (format == ArchiveFormat.GZIP) {
-            openCompressedStream(file, format).use { input -> input.read() }
-            gzipSize(file)
+            openCompressedStream(source, format).use { input -> input.read() }
+            gzipSize(source.parts.last())
         } else {
-            countDecompressedStream(file, format)
+            countDecompressedStream(source, format)
         }
         if (limit <= 0) {
             return ArchiveListing(entries = emptyList(), truncated = true, format = format)
@@ -213,8 +230,8 @@ object ZipArchive {
             name = name,
             isDirectory = false,
             size = size,
-            compressedSize = file.length().coerceAtLeast(0L),
-            modifiedTime = file.lastModified().coerceAtLeast(0L),
+            compressedSize = source.totalSize,
+            modifiedTime = source.lastModified.coerceAtLeast(0L),
             isSafe = isSafeEntryName(name),
         )
         return ArchiveListing(entries = listOf(entry), truncated = false, format = format)
@@ -242,25 +259,25 @@ object ZipArchive {
         password: String? = null,
         onProgress: (done: Int, total: Int, name: String) -> Unit = { _, _, _ -> },
     ): ExtractSummary {
-        val file = File(archivePath)
+        val source = ArchiveSource.of(File(archivePath))
         val effectivePassword = password?.takeIf { it.isNotEmpty() }
-        return when (val format = formatOf(file)) {
-            ArchiveFormat.ZIP -> extractZip(file, destDir, effectivePassword, onProgress)
-            ArchiveFormat.SEVEN_Z -> extractSevenZ(file, destDir, effectivePassword, onProgress)
+        return when (val format = formatOf(source)) {
+            ArchiveFormat.ZIP -> extractZip(source, destDir, effectivePassword, onProgress)
+            ArchiveFormat.SEVEN_Z -> extractSevenZ(source, destDir, effectivePassword, onProgress)
             ArchiveFormat.TAR, ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_XZ ->
-                extractTar(file, destDir, format, onProgress)
+                extractTar(source, destDir, format, onProgress)
             ArchiveFormat.GZIP, ArchiveFormat.BZIP2, ArchiveFormat.XZ ->
-                extractCompressed(file, destDir, format, onProgress)
+                extractCompressed(source, destDir, format, onProgress)
         }
     }
 
     private fun extractZip(
-        file: File,
+        source: ArchiveSource,
         destDir: String,
         password: String?,
         onProgress: (done: Int, total: Int, name: String) -> Unit,
     ): ExtractSummary {
-        val zip = openZip(file, password)
+        val zip = openZip(source.file, password)
         return zip.use {
             val dest = openDestRoot(destDir)
             val headers = zip.fileHeaders
@@ -325,12 +342,12 @@ object ZipArchive {
     }
 
     private fun extractSevenZ(
-        file: File,
+        source: ArchiveSource,
         destDir: String,
         password: String?,
         onProgress: (done: Int, total: Int, name: String) -> Unit,
     ): ExtractSummary {
-        val seven = openSevenZ(file, password)
+        val seven = openSevenZ(source, password)
         return seven.use { archive ->
             val dest = openDestRoot(destDir)
             val entries = archive.entries.toList()
@@ -402,13 +419,13 @@ object ZipArchive {
     }
 
     private fun extractTar(
-        file: File,
+        source: ArchiveSource,
         destDir: String,
         format: ArchiveFormat,
         onProgress: (done: Int, total: Int, name: String) -> Unit,
     ): ExtractSummary {
-        val total = countTarEntries(file, format)
-        openTarStream(file, format).use { tar ->
+        val total = countTarEntries(source, format)
+        openTarStream(source, format).use { tar ->
             val dest = openDestRoot(destDir)
             var files = 0
             var dirs = 0
@@ -464,12 +481,12 @@ object ZipArchive {
     }
 
     private fun extractCompressed(
-        file: File,
+        source: ArchiveSource,
         destDir: String,
         format: ArchiveFormat,
         onProgress: (done: Int, total: Int, name: String) -> Unit,
     ): ExtractSummary {
-        val name = compressedEntryName(file, compressedSuffix(format))
+        val name = compressedEntryName(source.logicalName, compressedSuffix(format))
         val dest = openDestRoot(destDir)
         if (!isSafeEntryName(name)) {
             onProgress(1, 1, name)
@@ -481,7 +498,7 @@ object ZipArchive {
             return ExtractSummary(extractedFiles = 0, extractedDirs = 0, skippedUnsafe = 1, failed = 0)
         }
         val buffer = ByteArray(BUFFER_SIZE)
-        openCompressedStream(file, format).use { input ->
+        openCompressedStream(source, format).use { input ->
             return try {
                 val parent = target.parentFile
                 if (parent != null && !parent.exists() && !parent.mkdirs()) throw IOException("mkdir failed")
@@ -505,8 +522,8 @@ object ZipArchive {
     private fun isUnsafeTarLink(entry: TarArchiveEntry): Boolean =
         entry.isSymbolicLink || entry.isLink || entry.isCharacterDevice || entry.isBlockDevice || entry.isFIFO
 
-    private fun countTarEntries(file: File, format: ArchiveFormat): Int {
-        openTarStream(file, format).use { tar ->
+    private fun countTarEntries(source: ArchiveSource, format: ArchiveFormat): Int {
+        openTarStream(source, format).use { tar ->
             var count = 0
             while (tar.nextEntry != null) count++
             return count
@@ -520,8 +537,7 @@ object ZipArchive {
         else -> ""
     }
 
-    private fun compressedEntryName(file: File, suffix: String): String {
-        val name = file.name
+    private fun compressedEntryName(name: String, suffix: String): String {
         if (suffix.isNotEmpty() && name.length > suffix.length && name.endsWith(suffix, ignoreCase = true)) {
             return name.dropLast(suffix.length)
         }
@@ -543,8 +559,8 @@ object ZipArchive {
         }
     }.getOrDefault(0L)
 
-    private fun countDecompressedStream(file: File, format: ArchiveFormat): Long =
-        openCompressedStream(file, format).use { input ->
+    private fun countDecompressedStream(source: ArchiveSource, format: ArchiveFormat): Long =
+        openCompressedStream(source, format).use { input ->
             val buffer = ByteArray(BUFFER_SIZE)
             var total = 0L
             while (true) {
@@ -555,8 +571,8 @@ object ZipArchive {
             total
         }
 
-    private fun openCompressedStream(file: File, format: ArchiveFormat): InputStream {
-        val raw = FileInputStream(file)
+    private fun openCompressedStream(source: ArchiveSource, format: ArchiveFormat): InputStream {
+        val raw = source.openRaw()
         return try {
             when (format) {
                 ArchiveFormat.GZIP -> GzipCompressorInputStream(raw, true)
@@ -570,8 +586,8 @@ object ZipArchive {
         }
     }
 
-    private fun openTarStream(file: File, format: ArchiveFormat): TarArchiveInputStream {
-        val raw = FileInputStream(file)
+    private fun openTarStream(source: ArchiveSource, format: ArchiveFormat): TarArchiveInputStream {
+        val raw = source.openRaw()
         val decoded: InputStream = try {
             when (format) {
                 ArchiveFormat.TAR -> raw
@@ -615,14 +631,18 @@ object ZipArchive {
         return Zip4jFile(file, password.toCharArray())
     }
 
-    private fun openSevenZ(file: File, password: String?): SevenZFile {
-        val builder = SevenZFile.builder().setFile(file)
+    private fun openSevenZ(source: ArchiveSource, password: String?): SevenZHandle {
+        val channel = if (source.parts.size > 1) MultiVolumeChannel(source.parts) else null
+        val builder = SevenZFile.builder()
+        if (channel != null) builder.setSeekableByteChannel(channel) else builder.setFile(source.file)
         if (!password.isNullOrEmpty()) builder.setPassword(password.toCharArray())
         return try {
-            builder.get()
+            SevenZHandle(builder.get(), channel)
         } catch (e: PasswordRequiredException) {
+            runCatching { channel?.close() }
             throw ArchivePasswordException(wrong = !password.isNullOrEmpty(), cause = e)
         } catch (e: IOException) {
+            runCatching { channel?.close() }
             if (!password.isNullOrEmpty() && looksLikeWrongPassword(e)) {
                 throw ArchivePasswordException(wrong = true, cause = e)
             }
@@ -649,8 +669,8 @@ object ZipArchive {
 
     private fun normalizeZipTime(raw: Long): Long = if (raw in 1 until 10_000_000_000L) raw * 1000L else raw
 
-    private fun formatOf(file: File): ArchiveFormat {
-        val lower = file.name.lowercase()
+    private fun formatOf(source: ArchiveSource): ArchiveFormat {
+        val lower = source.logicalName.lowercase()
         val ext = FileClassifier.extensionOf(lower)
         return when {
             ext == "7z" -> ArchiveFormat.SEVEN_Z
@@ -659,38 +679,38 @@ object ZipArchive {
                 ArchiveFormat.TAR_BZ2
             lower.endsWith(".tar.xz") || ext == "txz" -> ArchiveFormat.TAR_XZ
             ext == "tar" -> ArchiveFormat.TAR
-            ext == "gz" -> if (containsTar(file, ArchiveFormat.GZIP)) ArchiveFormat.TAR_GZ else ArchiveFormat.GZIP
-            ext == "bz2" -> if (containsTar(file, ArchiveFormat.BZIP2)) ArchiveFormat.TAR_BZ2 else ArchiveFormat.BZIP2
-            ext == "xz" -> if (containsTar(file, ArchiveFormat.XZ)) ArchiveFormat.TAR_XZ else ArchiveFormat.XZ
-            else -> sniffByMagic(file) ?: ArchiveFormat.ZIP
+            ext == "gz" -> if (containsTar(source, ArchiveFormat.GZIP)) ArchiveFormat.TAR_GZ else ArchiveFormat.GZIP
+            ext == "bz2" -> if (containsTar(source, ArchiveFormat.BZIP2)) ArchiveFormat.TAR_BZ2 else ArchiveFormat.BZIP2
+            ext == "xz" -> if (containsTar(source, ArchiveFormat.XZ)) ArchiveFormat.TAR_XZ else ArchiveFormat.XZ
+            else -> sniffByMagic(source) ?: ArchiveFormat.ZIP
         }
     }
 
-    private fun sniffByMagic(file: File): ArchiveFormat? {
-        if (!file.isFile) return null
+    private fun sniffByMagic(source: ArchiveSource): ArchiveFormat? {
+        if (source.parts.none { it.isFile }) return null
         val header = ByteArray(6)
         val read = runCatching {
-            FileInputStream(file).use { input -> input.read(header) }
+            source.openRaw().use { input -> input.read(header) }
         }.getOrDefault(-1)
         if (read < 2) return null
         if (read >= SEVEN_Z_MAGIC.size && header.copyOfRange(0, SEVEN_Z_MAGIC.size).contentEquals(SEVEN_Z_MAGIC)) {
             return ArchiveFormat.SEVEN_Z
         }
         if (header[0] == 0x1F.toByte() && header[1] == 0x8B.toByte()) {
-            return if (containsTar(file, ArchiveFormat.GZIP)) ArchiveFormat.TAR_GZ else ArchiveFormat.GZIP
+            return if (containsTar(source, ArchiveFormat.GZIP)) ArchiveFormat.TAR_GZ else ArchiveFormat.GZIP
         }
         if (read >= 3 && header[0] == 'B'.code.toByte() && header[1] == 'Z'.code.toByte() && header[2] == 'h'.code.toByte()) {
-            return if (containsTar(file, ArchiveFormat.BZIP2)) ArchiveFormat.TAR_BZ2 else ArchiveFormat.BZIP2
+            return if (containsTar(source, ArchiveFormat.BZIP2)) ArchiveFormat.TAR_BZ2 else ArchiveFormat.BZIP2
         }
         if (read >= XZ_MAGIC.size && header.copyOfRange(0, XZ_MAGIC.size).contentEquals(XZ_MAGIC)) {
-            return if (containsTar(file, ArchiveFormat.XZ)) ArchiveFormat.TAR_XZ else ArchiveFormat.XZ
+            return if (containsTar(source, ArchiveFormat.XZ)) ArchiveFormat.TAR_XZ else ArchiveFormat.XZ
         }
-        if (hasUstarHeader(FileInputStream(file))) return ArchiveFormat.TAR
+        if (hasUstarHeader(source.openRaw())) return ArchiveFormat.TAR
         return null
     }
 
-    private fun containsTar(file: File, format: ArchiveFormat): Boolean = runCatching {
-        openCompressedStream(file, format).use { input -> hasUstarHeader(input) }
+    private fun containsTar(source: ArchiveSource, format: ArchiveFormat): Boolean = runCatching {
+        openCompressedStream(source, format).use { input -> hasUstarHeader(input) }
     }.getOrDefault(false)
 
     private fun hasUstarHeader(input: InputStream): Boolean = input.use { stream ->
@@ -948,4 +968,203 @@ object ZipArchive {
         val file: File,
         val isDirectory: Boolean,
     )
+}
+
+/**
+ * 归档的实际文件来源：普通单文件、`*.001` 编号分卷（按 `.001`、`.002`… 连续编号拼接为一个逻辑归档），
+ * 或传统 ZIP 分卷 `.z01` / `.z02`（定位到同目录的 `.zip` 末卷，由 zip4j 自行合并读取）。
+ */
+private class ArchiveSource private constructor(
+    val file: File,
+    val logicalName: String,
+    val parts: List<File>,
+) {
+    val totalSize: Long
+        get() = parts.sumOf { it.length() }
+
+    val lastModified: Long
+        get() = parts.firstOrNull()?.lastModified() ?: 0L
+
+    fun openRaw(): InputStream =
+        if (parts.size <= 1) FileInputStream(parts.firstOrNull() ?: file) else MultiPartInputStream(parts)
+
+    companion object {
+        private val ZIP_PART_RE = Regex("^(.+)\\.z(\\d{2})$", RegexOption.IGNORE_CASE)
+        private val NUMBERED_PART_RE = Regex("^(.+)\\.(\\d{3,})$")
+
+        fun of(file: File): ArchiveSource {
+            val name = file.name
+            val parent = file.parentFile
+            if (parent != null) {
+                val zipPart = ZIP_PART_RE.matchEntire(name)
+                if (zipPart != null) {
+                    val main = File(parent, zipPart.groupValues[1] + ".zip")
+                    if (main.isFile) return ArchiveSource(main, main.name, listOf(main))
+                }
+            }
+            val numberedPart = NUMBERED_PART_RE.matchEntire(name)
+            if (numberedPart != null) {
+                val base = numberedPart.groupValues[1]
+                val width = (name.length - base.length - 1).coerceAtLeast(3)
+                val numbered = ArrayList<File>()
+                var index = 1
+                while (true) {
+                    val part = File(parent, base + "." + index.toString().padStart(width, '0'))
+                    if (!part.isFile) break
+                    numbered.add(part)
+                    index++
+                }
+                if (numbered.isNotEmpty()) {
+                    return ArchiveSource(numbered.first(), base, numbered)
+                }
+            }
+            return ArchiveSource(file, name, listOf(file))
+        }
+    }
+}
+
+/** 按顺序懒打开并拼接多个分卷文件的只读输入流。 */
+private class MultiPartInputStream(private val parts: List<File>) : InputStream() {
+    private var index = 0
+    private var current: FileInputStream? = null
+    private var closed = false
+
+    override fun read(): Int {
+        val one = ByteArray(1)
+        val count = read(one, 0, 1)
+        return if (count <= 0) -1 else one[0].toInt() and 0xFF
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        while (true) {
+            if (closed) return -1
+            if (current == null) {
+                if (index >= parts.size) return -1
+                current = FileInputStream(parts[index])
+                index++
+            }
+            val input = current ?: return -1
+            val count = input.read(b, off, len)
+            if (count > 0) return count
+            if (count < 0) {
+                runCatching { input.close() }
+                current = null
+            }
+        }
+    }
+
+    override fun close() {
+        closed = true
+        val input = current
+        current = null
+        index = parts.size
+        runCatching { input?.close() }
+    }
+}
+
+/** 把连续分卷文件拼接成一个只读随机访问通道，供 7z 等需要 seek 的读取器使用。 */
+private class MultiVolumeChannel(parts: List<File>) : SeekableByteChannel {
+    private val channels: Array<FileChannel>
+    private val starts: LongArray
+    private val sizes: LongArray
+    private val total: Long
+    private var pos = 0L
+    private var open = true
+
+    init {
+        channels = Array(parts.size) { RandomAccessFile(parts[it], "r").channel }
+        starts = LongArray(parts.size)
+        sizes = LongArray(parts.size)
+        var offset = 0L
+        for (i in parts.indices) {
+            starts[i] = offset
+            val size = channels[i].size()
+            sizes[i] = size
+            offset += size
+        }
+        total = offset
+    }
+
+    private fun ensureOpen() {
+        if (!open) throw ClosedChannelException()
+    }
+
+    private fun locate(position: Long): Int {
+        var low = 0
+        var high = starts.size - 1
+        while (low < high) {
+            val mid = (low + high + 1) ushr 1
+            if (starts[mid] <= position) low = mid else high = mid - 1
+        }
+        return low
+    }
+
+    override fun read(dst: ByteBuffer): Int {
+        ensureOpen()
+        if (pos >= total) return -1
+        if (!dst.hasRemaining()) return 0
+        var readTotal = 0
+        while (dst.hasRemaining() && pos < total) {
+            val index = locate(pos)
+            val offsetInPart = pos - starts[index]
+            val max = minOf(dst.remaining().toLong(), sizes[index] - offsetInPart).toInt()
+            if (max <= 0) break
+            val slice = dst.duplicate()
+            slice.limit(slice.position() + max)
+            val count = channels[index].read(slice, offsetInPart)
+            if (count <= 0) break
+            dst.position(dst.position() + count)
+            pos += count
+            readTotal += count
+            if (count < max) break
+        }
+        return if (readTotal == 0) -1 else readTotal
+    }
+
+    override fun write(src: ByteBuffer): Int = throw NonWritableChannelException()
+
+    override fun position(): Long {
+        ensureOpen()
+        return pos
+    }
+
+    override fun position(newPosition: Long): SeekableByteChannel {
+        ensureOpen()
+        if (newPosition < 0) throw IllegalArgumentException("position < 0: $newPosition")
+        pos = newPosition
+        return this
+    }
+
+    override fun size(): Long {
+        ensureOpen()
+        return total
+    }
+
+    override fun truncate(size: Long): SeekableByteChannel = throw NonWritableChannelException()
+
+    override fun isOpen(): Boolean = open
+
+    override fun close() {
+        if (open) {
+            open = false
+            channels.forEach { channel -> runCatching { channel.close() } }
+        }
+    }
+}
+
+/** 统一关闭打开的 SevenZFile 与自建的多分卷通道。 */
+private class SevenZHandle(
+    private val archive: SevenZFile,
+    private val channel: MultiVolumeChannel?,
+) : AutoCloseable {
+    val entries: Iterable<SevenZArchiveEntry>
+        get() = archive.entries
+
+    fun getInputStream(entry: SevenZArchiveEntry): InputStream = archive.getInputStream(entry)
+
+    override fun close() {
+        runCatching { archive.close() }
+        runCatching { channel?.close() }
+    }
 }

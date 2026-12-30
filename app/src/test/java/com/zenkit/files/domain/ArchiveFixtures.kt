@@ -163,6 +163,41 @@ object ArchiveFixtures {
         }
     }
 
+    /** 把 [source] 按 [partSize] 字节切分为 `name.001`、`name.002`… 分卷，默认删除原文件，返回全部分卷。 */
+    fun split(source: File, partSize: Int, deleteSource: Boolean = true): List<File> {
+        val bytes = source.readBytes()
+        val parts = ArrayList<File>()
+        var offset = 0
+        var index = 1
+        while (offset < bytes.size) {
+            val end = minOf(offset + partSize, bytes.size)
+            val part = File(source.parentFile, source.name + "." + index.toString().padStart(3, '0'))
+            part.writeBytes(bytes.copyOfRange(offset, end))
+            parts.add(part)
+            offset = end
+            index++
+        }
+        if (deleteSource) source.delete()
+        return parts
+    }
+
+    /** 用 zip4j 生成传统分卷 ZIP（`.z01`、`.z02`…`.zip`），返回末卷 `.zip` 文件。 */
+    fun splitZipClassic(target: File, entryName: String, data: ByteArray): File {
+        val source = File(target.parentFile, entryName)
+        source.writeBytes(data)
+        Zip4jFile(target).createSplitZipFile(
+            listOf(source),
+            ZipParameters().apply {
+                setCompressionMethod(CompressionMethod.STORE)
+                setEntrySize(data.size.toLong())
+            },
+            true,
+            65536L,
+        )
+        source.delete()
+        return target
+    }
+
     /** 手写只含一个文件的 ZIP64 包：本地头 / 中央目录使用 ZIP64 扩展字段，并带 ZIP64 EOCD 与定位器。 */
     fun zip64SingleFile(file: File, name: String, content: String) {
         val data = content.toByteArray()

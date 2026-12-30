@@ -1027,6 +1027,40 @@ class FilesViewModelTest {
     }
 
     @Test
+    fun extractArchiveStripsSplitPartSuffixForFolderName() = vmTest { h ->
+        advanceUntilIdle()
+        val dir = java.nio.file.Files.createTempDirectory("zenkit-extract-split").toFile()
+        try {
+            val zip = java.io.File(dir, "bundle.zip")
+            java.util.zip.ZipOutputStream(zip.outputStream()).use { out ->
+                out.putNextEntry(java.util.zip.ZipEntry("a.txt"))
+                out.write("split-hello".toByteArray())
+                out.closeEntry()
+            }
+            val bytes = zip.readBytes()
+            zip.delete()
+            val half = bytes.size / 2
+            java.io.File(dir, "bundle.zip.001").writeBytes(bytes.copyOfRange(0, half))
+            val part = java.io.File(dir, "bundle.zip.002").apply { writeBytes(bytes.copyOfRange(half, bytes.size)) }
+            h.vm.openArchive(FileEntry(part.absolutePath, part.name, isDirectory = false))
+            awaitUntil {
+                val overlay = h.vm.state.value.overlay
+                overlay is Overlay.Archive && !overlay.loading && overlay.listing != null
+            }
+            val overlay = assertIs<Overlay.Archive>(h.vm.state.value.overlay)
+            assertEquals(com.zenkit.files.domain.ArchiveFormat.ZIP, overlay.listing?.format)
+            h.vm.extractArchive()
+            awaitUntil { h.events.any { it is UiEvent.Extracted } }
+            val extracted = h.events.filterIsInstance<UiEvent.Extracted>().single()
+            assertEquals("bundle", extracted.folderName)
+            assertEquals(1, extracted.summary.extractedFiles)
+            assertEquals("split-hello", java.io.File(dir, "bundle/a.txt").readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun trashRenameUpdatesManifestAndUndoRestoresOriginalName() = vmTest { h ->
         advanceUntilIdle()
         h.deps.trashManager.moveToTrash(listOf("/storage/a.txt"))

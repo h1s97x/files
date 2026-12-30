@@ -36,7 +36,14 @@ class ArchiveFormatsTest {
         assertTrue(ZipArchive.isSupportedName("c.gz"))
         assertTrue(ZipArchive.isSupportedName("c.bz2"))
         assertTrue(ZipArchive.isSupportedName("c.xz"))
+        assertTrue(ZipArchive.isSupportedName("c.zip.001"))
+        assertTrue(ZipArchive.isSupportedName("c.tar.gz.001"))
+        assertTrue(ZipArchive.isSupportedName("c.7z.001"))
+        assertTrue(ZipArchive.isSupportedName("c.z01"))
+        assertTrue(ZipArchive.isSupportedName("c.Z02"))
         assertFalse(ZipArchive.isSupportedName("c.rar"))
+        assertFalse(ZipArchive.isSupportedName("c.rar.001"))
+        assertFalse(ZipArchive.isSupportedName("c.001"))
         assertFalse(ZipArchive.isSupportedName("zip"))
     }
 
@@ -480,5 +487,115 @@ class ArchiveFormatsTest {
         archive.writeText("not a 7z archive")
         assertFailsWith<IOException> { ZipArchive.list(archive.path) }
         assertFailsWith<IOException> { ZipArchive.extract(archive.path, File(dir, "out").path) }
+    }
+
+    @Test
+    fun listsAndExtractsNumberedSplitZip() = withTempDir { dir ->
+        val payload = (0 until 400).joinToString("") { "line-$it-abcdefghijklmnopqrstuvwxyz0123456789\n" }
+        val source = File(dir, "big.txt").apply { writeText(payload) }
+        val full = File(dir, "full.zip")
+        ZipArchive.compress(listOf(source.path), full.path)
+        val parts = ArchiveFixtures.split(full, 100)
+        assertTrue(parts.size > 2)
+        assertEquals("full.zip.001", parts.first().name)
+        assertFalse(full.exists())
+
+        val listing = ZipArchive.list(parts.first().path)
+        assertEquals(ArchiveFormat.ZIP, listing.format)
+        assertEquals(listOf("big.txt"), listing.entries.map { it.name })
+        assertEquals(payload.length.toLong(), listing.entries.single().size)
+
+        // 从任意后续分卷打开也定位到 .001 锚点读取完整分卷集合。
+        val fromSecond = ZipArchive.list(parts[1].path)
+        assertEquals(listOf("big.txt"), fromSecond.entries.map { it.name })
+
+        val dest = File(dir, "out")
+        val summary = ZipArchive.extract(parts[1].path, dest.path)
+        assertEquals(1, summary.extractedFiles)
+        assertEquals(0, summary.failed)
+        assertEquals(payload, File(dest, "big.txt").readText())
+    }
+
+    @Test
+    fun listsAndExtractsNumberedSplitSevenZ() = withTempDir { dir ->
+        val big = (0 until 300).joinToString("\n") { "seven-line-$it-0123456789" }
+        val archive = File(dir, "bundle.7z")
+        ArchiveFixtures.sevenZ(archive, listOf("a.txt" to "alpha", "sub/b.txt" to big))
+        val parts = ArchiveFixtures.split(archive, 256)
+        assertTrue(parts.size > 2)
+
+        val listing = ZipArchive.list(parts.first().path)
+        assertEquals(ArchiveFormat.SEVEN_Z, listing.format)
+        assertEquals(listOf("a.txt", "sub/b.txt"), listing.entries.map { it.name })
+
+        val dest = File(dir, "out")
+        val progress = ArrayList<Pair<Int, Int>>()
+        val summary = ZipArchive.extract(parts[1].path, dest.path) { done, total, _ ->
+            progress += done to total
+        }
+        assertEquals(2, summary.extractedFiles)
+        assertEquals(0, summary.failed)
+        assertEquals("alpha", File(dest, "a.txt").readText())
+        assertEquals(big, File(dest, "sub/b.txt").readText())
+        assertEquals(listOf(1 to 2, 2 to 2), progress)
+    }
+
+    @Test
+    fun listsAndExtractsSplitTarGzAndGzipStreams() = withTempDir { dir ->
+        val tarGz = File(dir, "pack.tar.gz")
+        ArchiveFixtures.tar(tarGz, listOf("a.txt" to "alpha", "b.txt" to "beta"), TarFixtureCompression.GZIP)
+        val tarParts = ArchiveFixtures.split(tarGz, 32)
+        assertTrue(tarParts.size > 1)
+        val tarListing = ZipArchive.list(tarParts.first().path)
+        assertEquals(ArchiveFormat.TAR_GZ, tarListing.format)
+        assertEquals(listOf("a.txt", "b.txt"), tarListing.entries.map { it.name })
+        val tarDest = File(dir, "tar-out")
+        val tarSummary = ZipArchive.extract(tarParts.first().path, tarDest.path)
+        assertEquals(2, tarSummary.extractedFiles)
+        assertEquals("alpha", File(tarDest, "a.txt").readText())
+        assertEquals("beta", File(tarDest, "b.txt").readText())
+
+        val gz = File(dir, "note.txt.gz")
+        ArchiveFixtures.gzip(gz, "hello-split-gzip")
+        ArchiveFixtures.split(gz, 8)
+        val gzPart = File(dir, "note.txt.gz.001")
+        assertTrue(File(dir, "note.txt.gz.002").isFile)
+        val gzListing = ZipArchive.list(gzPart.path)
+        assertEquals(ArchiveFormat.GZIP, gzListing.format)
+        assertEquals(listOf("note.txt"), gzListing.entries.map { it.name })
+        assertEquals("hello-split-gzip".length.toLong(), gzListing.entries.single().size)
+        val gzDest = File(dir, "gz-out")
+        val gzSummary = ZipArchive.extract(gzPart.path, gzDest.path)
+        assertEquals(1, gzSummary.extractedFiles)
+        assertEquals("hello-split-gzip", File(gzDest, "note.txt").readText())
+    }
+
+    @Test
+    fun listsAndExtractsClassicSplitZip() = withTempDir { dir ->
+        val sb = StringBuilder(160_000)
+        var seed = 12_345
+        while (sb.length < 160_000) {
+            seed = (seed * 1_103_515_245 + 12_345) and 0x7fffffff
+            sb.append(('a'.code + seed % 26).toChar())
+        }
+        val content = sb.toString()
+        val main = ArchiveFixtures.splitZipClassic(File(dir, "classic.zip"), "data.bin", content.toByteArray())
+        val z01 = File(dir, "classic.z01")
+        assertTrue(main.isFile)
+        assertTrue(z01.isFile)
+        assertTrue(File(dir, "classic.z02").isFile)
+        assertFalse(File(dir, "data.bin").exists())
+
+        for (entryPath in listOf(z01.path, main.path)) {
+            val listing = ZipArchive.list(entryPath)
+            assertEquals(ArchiveFormat.ZIP, listing.format)
+            assertEquals(listOf("data.bin"), listing.entries.map { it.name })
+            assertEquals(content.length.toLong(), listing.entries.single().size)
+        }
+        val dest = File(dir, "out")
+        val summary = ZipArchive.extract(z01.path, dest.path)
+        assertEquals(1, summary.extractedFiles)
+        assertEquals(0, summary.failed)
+        assertEquals(content, File(dest, "data.bin").readText())
     }
 }
