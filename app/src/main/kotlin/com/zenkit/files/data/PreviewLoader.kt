@@ -2,6 +2,9 @@ package com.zenkit.files.data
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import androidx.exifinterface.media.ExifInterface
+import com.zenkit.files.domain.ExifOrientation
 import com.zenkit.files.domain.FileEntry
 import com.zenkit.files.domain.PreviewError
 import com.zenkit.files.domain.PreviewKind
@@ -114,13 +117,38 @@ class AndroidPreviewLoader : PreviewLoader {
         val options = BitmapFactory.Options().apply {
             inSampleSize = PreviewSupport.calculateSampleSize(width, height)
         }
-        val bitmap = try {
+        var bitmap = try {
             BitmapFactory.decodeFile(file.absolutePath, options)
         } catch (_: OutOfMemoryError) {
             return PreviewLoadResult.Failed(PreviewError.TOO_LARGE)
         } ?: return PreviewLoadResult.Failed(PreviewError.DECODE_FAILED)
+        val orientation = readExifOrientation(file)
+        val transform = ExifOrientation.transformOf(orientation)
+        if (transform.degrees != 0 || transform.flipHorizontal) {
+            val matrix = Matrix().apply {
+                if (transform.degrees != 0) postRotate(transform.degrees.toFloat())
+                if (transform.flipHorizontal) postScale(-1f, 1f)
+            }
+            val transformed = try {
+                Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            } catch (_: OutOfMemoryError) {
+                return PreviewLoadResult.Failed(PreviewError.TOO_LARGE)
+            }
+            if (transformed != bitmap) bitmap.recycle()
+            bitmap = transformed
+        }
+        val swap = ExifOrientation.swapsDimensions(orientation)
         return PreviewLoadResult.Loaded(
-            PreviewContent.Image(bitmap = bitmap, width = width, height = height),
+            PreviewContent.Image(
+                bitmap = bitmap,
+                width = if (swap) height else width,
+                height = if (swap) width else height,
+            ),
         )
     }
+
+    private fun readExifOrientation(file: File): Int = runCatching {
+        ExifInterface(file.absolutePath)
+            .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 }

@@ -32,6 +32,7 @@ dependencies {
     implementation(libs.bundles.compose)
     implementation(libs.bundles.lifecycle)
     implementation(libs.androidx.core)
+    implementation(libs.androidx.exifinterface)
     implementation(libs.zip4j)
     implementation(libs.commons.compress)
     implementation(libs.xz)

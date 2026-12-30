@@ -48,6 +48,24 @@ class PreviewTest {
     }
 
     @Test
+    fun mapsExifOrientationToTransform() {
+        assertEquals(ExifTransform(0, false), ExifOrientation.transformOf(1))
+        assertEquals(ExifTransform(0, true), ExifOrientation.transformOf(2))
+        assertEquals(ExifTransform(180, false), ExifOrientation.transformOf(3))
+        assertEquals(ExifTransform(180, true), ExifOrientation.transformOf(4))
+        assertEquals(ExifTransform(90, true), ExifOrientation.transformOf(5))
+        assertEquals(ExifTransform(90, false), ExifOrientation.transformOf(6))
+        assertEquals(ExifTransform(270, true), ExifOrientation.transformOf(7))
+        assertEquals(ExifTransform(270, false), ExifOrientation.transformOf(8))
+        assertEquals(ExifTransform(0, false), ExifOrientation.transformOf(0))
+        assertEquals(ExifTransform(0, false), ExifOrientation.transformOf(99))
+        assertFalse(ExifOrientation.swapsDimensions(1))
+        assertFalse(ExifOrientation.swapsDimensions(3))
+        assertTrue(ExifOrientation.swapsDimensions(6))
+        assertTrue(ExifOrientation.swapsDimensions(8))
+    }
+
+    @Test
     fun decodesUtf8AndBomVariants() {
         val plain = assertIs<TextDecodeResult.Success>(
             TextPreviewCodec.decode("hello 世界\nline2".toByteArray(Charsets.UTF_8)),

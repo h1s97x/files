@@ -76,6 +76,28 @@ object PreviewSupport {
     }
 }
 
+/** EXIF 方向标签对应的显示变换：先顺时针旋转 [degrees]，再按需水平镜像。 */
+data class ExifTransform(
+    val degrees: Int,
+    val flipHorizontal: Boolean,
+)
+
+/** EXIF 方向（1..8）到显示变换的纯逻辑映射，未知值按正常方向处理。 */
+object ExifOrientation {
+    fun transformOf(tag: Int): ExifTransform = when (tag) {
+        2 -> ExifTransform(degrees = 0, flipHorizontal = true)
+        3 -> ExifTransform(degrees = 180, flipHorizontal = false)
+        4 -> ExifTransform(degrees = 180, flipHorizontal = true)
+        5 -> ExifTransform(degrees = 90, flipHorizontal = true)
+        6 -> ExifTransform(degrees = 90, flipHorizontal = false)
+        7 -> ExifTransform(degrees = 270, flipHorizontal = true)
+        8 -> ExifTransform(degrees = 270, flipHorizontal = false)
+        else -> ExifTransform(degrees = 0, flipHorizontal = false)
+    }
+
+    fun swapsDimensions(tag: Int): Boolean = transformOf(tag).degrees % 180 != 0
+}
+
 /**
  * 纯逻辑文本预览解码：按 BOM 识别 UTF-8 / UTF-16，无 BOM 时优先严格 UTF-8，
  * 失败后回退 GB18030（兼容 GBK）；含 NUL 或过多控制字符视为二进制拒绝预览。
