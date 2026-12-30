@@ -24,6 +24,12 @@ data class TrashRestoreResult(
     val failures: List<OpFailure>,
 )
 
+/** 回收站内重命名的结果：[item] 为更新后的条目，失败时 [error] 为原因。 */
+data class TrashRenameResult(
+    val item: TrashItem?,
+    val error: ErrorKind?,
+)
+
 interface TrashManifestStore {
     fun load(): List<TrashItem>
     fun save(items: List<TrashItem>)
@@ -157,6 +163,33 @@ class TrashManager(
 
     /** 恢复回收站中的全部条目。 */
     suspend fun restoreAll(): TrashRestoreResult = restoreItems(store.load())
+
+    /**
+     * 回收站内重命名：只更新清单中的原路径名称（暂存文件仍保存在私有目录），
+     * 恢复时按新名称还原。同目录其他待恢复条目重名时返回 [ErrorKind.ALREADY_EXISTS]。
+     */
+    suspend fun rename(batchId: String, id: String, newName: String): TrashRenameResult {
+        val check = PathUtils.validateName(newName)
+        if (check.error != null) return TrashRenameResult(null, ErrorKind.ILLEGAL_TARGET)
+        val all = store.load()
+        val index = all.indexOfFirst { it.batchId == batchId && it.id == id }
+        if (index < 0) return TrashRenameResult(null, ErrorKind.NOT_FOUND)
+        val current = all[index]
+        val parent = PathUtils.parent(current.originalPath)
+            ?: return TrashRenameResult(null, ErrorKind.ILLEGAL_TARGET)
+        val newPath = PathUtils.join(parent, check.cleanName)
+        if (newPath == PathUtils.normalize(current.originalPath)) return TrashRenameResult(current, null)
+        val conflict = all.any { other ->
+            (other.batchId != current.batchId || other.id != current.id) &&
+                other.originalPath.equals(newPath, ignoreCase = true)
+        }
+        if (conflict) return TrashRenameResult(null, ErrorKind.ALREADY_EXISTS)
+        val updated = current.copy(originalPath = newPath)
+        val next = all.toMutableList()
+        next[index] = updated
+        store.save(next)
+        return TrashRenameResult(updated, null)
+    }
 
     private suspend fun restoreItems(items: List<TrashItem>): TrashRestoreResult {
         if (items.isEmpty()) return TrashRestoreResult(0, emptyList())

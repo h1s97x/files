@@ -1018,4 +1018,130 @@ class FilesViewModelTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun trashRenameUpdatesManifestAndUndoRestoresOriginalName() = vmTest { h ->
+        advanceUntilIdle()
+        h.deps.trashManager.moveToTrash(listOf("/storage/a.txt"))
+        h.vm.openTrash()
+        awaitUntil {
+            val s = h.vm.state.value
+            s.route == Route.Trash && !s.trash.loading && s.trash.items.size == 1
+        }
+        val item = h.vm.state.value.trash.items.single()
+        assertEquals("/storage/a.txt", item.originalPath)
+
+        h.vm.requestTrashRename(item)
+        val overlay = assertIs<Overlay.TrashRename>(h.vm.state.value.overlay)
+        assertEquals(item, overlay.item)
+        h.vm.submitName("bad/name")
+        assertEquals(
+            NameIssue.Invalid(NameError.INVALID_CHAR),
+            assertIs<Overlay.TrashRename>(h.vm.state.value.overlay).issue,
+        )
+        h.vm.clearNameIssue()
+        assertNull(assertIs<Overlay.TrashRename>(h.vm.state.value.overlay).issue)
+
+        h.vm.submitName("  renamed.txt  ")
+        awaitUntil { h.events.any { it is UiEvent.Renamed } }
+        val renamed = h.events.filterIsInstance<UiEvent.Renamed>().single()
+        assertEquals("renamed.txt", renamed.name)
+        assertEquals("/storage/a.txt", renamed.undo?.originalPath)
+        assertEquals("/storage/renamed.txt", renamed.undo?.renamedPath)
+        assertEquals(item.batchId, renamed.undo?.trashBatchId)
+        assertEquals(item.id, renamed.undo?.trashItemId)
+        assertNull(h.vm.state.value.overlay)
+        awaitUntil {
+            val trash = h.vm.state.value.trash
+            !trash.loading && trash.items.singleOrNull()?.originalPath == "/storage/renamed.txt"
+        }
+        assertFalse(h.fs.exists("/storage/a.txt"))
+        assertFalse(h.fs.exists("/storage/renamed.txt"))
+
+        val undo = assertNotNull(renamed.undo)
+        h.vm.undoRename(undo)
+        awaitUntil { h.events.any { it is UiEvent.RenameUndone } }
+        assertEquals(UiEvent.RenameUndone("a.txt"), h.events.filterIsInstance<UiEvent.RenameUndone>().single())
+        awaitUntil {
+            val trash = h.vm.state.value.trash
+            !trash.loading && trash.items.singleOrNull()?.originalPath == "/storage/a.txt"
+        }
+        assertFalse(h.fs.exists("/storage/a.txt"))
+
+        h.vm.restoreTrashItem(h.vm.state.value.trash.items.single())
+        awaitUntil { h.events.any { it is UiEvent.RestoreFinished } }
+        assertTrue(h.fs.exists("/storage/a.txt"))
+        awaitUntil {
+            val s = h.vm.state.value
+            !s.trash.loading && s.trash.items.isEmpty() && s.trashCount == 0
+        }
+    }
+
+    @Test
+    fun trashRenameRejectsSameNameAndConflict() = vmTest { h ->
+        advanceUntilIdle()
+        h.deps.trashManager.moveToTrash(listOf("/storage/a.txt", "/storage/b.txt"))
+        h.vm.openTrash()
+        awaitUntil {
+            val s = h.vm.state.value
+            s.route == Route.Trash && !s.trash.loading && s.trash.items.size == 2
+        }
+        val item = h.vm.state.value.trash.items.first { it.originalPath == "/storage/b.txt" }
+
+        h.vm.requestTrashRename(item)
+        h.vm.submitName("b.txt")
+        assertNull(h.vm.state.value.overlay)
+        assertTrue(h.events.none { it is UiEvent.Renamed })
+
+        h.vm.requestTrashRename(item)
+        h.vm.submitName("a.txt")
+        awaitUntil {
+            val o = h.vm.state.value.overlay
+            o is Overlay.TrashRename && o.issue != null
+        }
+        assertEquals(
+            NameIssue.Failed(ErrorKind.ALREADY_EXISTS),
+            assertIs<Overlay.TrashRename>(h.vm.state.value.overlay).issue,
+        )
+        assertTrue(h.events.none { it is UiEvent.Renamed })
+    }
+
+    @Test
+    fun trashRenameUndoFailsWhenOriginalNameReoccupied() = vmTest { h ->
+        advanceUntilIdle()
+        h.deps.trashManager.moveToTrash(listOf("/storage/a.txt"))
+        h.vm.openTrash()
+        awaitUntil {
+            val s = h.vm.state.value
+            s.route == Route.Trash && !s.trash.loading && s.trash.items.size == 1
+        }
+        val item = h.vm.state.value.trash.items.single()
+        h.vm.requestTrashRename(item)
+        h.vm.submitName("renamed.txt")
+        awaitUntil { h.events.any { it is UiEvent.Renamed } }
+        val undo = assertNotNull(h.events.filterIsInstance<UiEvent.Renamed>().single().undo)
+
+        h.deps.trashManager.moveToTrash(listOf("/storage/b.txt"))
+        h.vm.refreshTrash()
+        awaitUntil { h.vm.state.value.trash.items.size == 2 && !h.vm.state.value.trash.loading }
+        val fresh = h.vm.state.value.trash.items.first { it.originalPath == "/storage/b.txt" }
+        h.vm.requestTrashRename(fresh)
+        h.vm.submitName("a.txt")
+        awaitUntil { h.events.count { it is UiEvent.Renamed } == 2 }
+        val second = h.events.filterIsInstance<UiEvent.Renamed>()[1]
+        assertEquals("a.txt", second.name)
+
+        h.vm.undoRename(undo)
+        awaitUntil { h.events.any { it is UiEvent.RenameUndoFailed } }
+        assertEquals(
+            UiEvent.RenameUndoFailed(ErrorKind.ALREADY_EXISTS),
+            h.events.filterIsInstance<UiEvent.RenameUndoFailed>().single(),
+        )
+        assertTrue(h.events.none { it is UiEvent.RenameUndone })
+        awaitUntil {
+            val s = h.vm.state.value
+            !s.trash.loading && s.trash.items.map { it.originalPath }.toSet() ==
+                setOf("/storage/renamed.txt", "/storage/a.txt")
+        }
+    }
 }

@@ -205,6 +205,16 @@ fun FilesApp(
             onNameChanged = viewModel::clearNameIssue,
         )
 
+        is Overlay.TrashRename -> NameInputDialog(
+            title = stringResource(R.string.dialog_rename_title),
+            initialName = com.zenkit.files.domain.PathUtils.nameOf(overlay.item.originalPath),
+            confirmLabel = stringResource(R.string.dialog_confirm),
+            issue = overlay.issue,
+            onConfirm = viewModel::submitName,
+            onDismiss = viewModel::dismissOverlay,
+            onNameChanged = viewModel::clearNameIssue,
+        )
+
         is Overlay.DeleteConfirm -> DeleteConfirmDialog(
             entries = overlay.entries,
             onConfirm = viewModel::confirmDelete,

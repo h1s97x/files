@@ -191,6 +191,7 @@ fun TrashScreen(
                                 item = item,
                                 now = now,
                                 zone = zone,
+                                onRename = { viewModel.requestTrashRename(item) },
                                 onRestore = { viewModel.restoreTrashItem(item) },
                             )
                         }
@@ -206,6 +207,7 @@ private fun TrashRow(
     item: TrashItem,
     now: Long,
     zone: ZoneId,
+    onRename: () -> Unit,
     onRestore: () -> Unit,
 ) {
     val palette = LocalFilesPalette.current
@@ -245,7 +247,18 @@ private fun TrashRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = stringResource(R.string.dialog_rename_title),
+            style = MaterialTheme.typography.labelMedium,
+            color = palette.body,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier
+                .clip(FilesShapes.Pill)
+                .pressClickable(role = Role.Button, pressedScale = 0.94f, onClick = onRename)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+        )
+        Spacer(Modifier.width(2.dp))
         Text(
             text = stringResource(R.string.trash_restore),
             style = MaterialTheme.typography.labelMedium,

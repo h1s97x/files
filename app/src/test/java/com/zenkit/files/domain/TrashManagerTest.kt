@@ -274,4 +274,67 @@ class TrashManagerTest {
         assertTrue(TrashCodec.decode(null).isEmpty())
         assertTrue(TrashCodec.decode("").isEmpty())
     }
+
+    @Test
+    fun renameUpdatesOriginalPathAndRestoresWithNewName() = runBlocking {
+        val fs = FakeFileSystem()
+            .dir("/storage")
+            .dir("/storage/trash")
+            .dir("/storage/docs")
+            .file("/storage/docs/a.txt")
+        val manager = TrashManager(fs, "/storage/trash", MemStore()) { 8000L }
+        val batchId = assertNotNull(manager.moveToTrash(listOf("/storage/docs/a.txt")).batchId)
+        val item = manager.list().single()
+        val stored = manager.storedPath(item)
+
+        val renamed = manager.rename(item.batchId, item.id, "  report.txt  ")
+        assertNull(renamed.error)
+        val updated = assertNotNull(renamed.item)
+        assertEquals("/storage/docs/report.txt", updated.originalPath)
+        assertEquals(item.id, updated.id)
+        assertEquals(item.deletedAt, updated.deletedAt)
+        assertEquals("/storage/docs/report.txt", manager.list().single().originalPath)
+        assertTrue(fs.exists(stored))
+
+        val restored = manager.restoreBatch(batchId)
+        assertEquals(1, restored.restored)
+        assertTrue(restored.failures.isEmpty())
+        assertTrue(fs.exists("/storage/docs/report.txt"))
+        assertFalse(fs.exists("/storage/docs/a.txt"))
+        assertTrue(manager.list().isEmpty())
+    }
+
+    @Test
+    fun renameRejectsConflictsInvalidNamesAndUnknownItems() = runBlocking {
+        val fs = FakeFileSystem()
+            .dir("/storage")
+            .dir("/storage/trash")
+            .file("/storage/a.txt")
+            .file("/storage/b.txt")
+        val manager = TrashManager(fs, "/storage/trash", MemStore()) { 9000L }
+        manager.moveToTrash(listOf("/storage/a.txt"))
+        manager.moveToTrash(listOf("/storage/b.txt"))
+        val a = manager.list().first { it.originalPath == "/storage/a.txt" }
+        val b = manager.list().first { it.originalPath == "/storage/b.txt" }
+
+        val conflict = manager.rename(b.batchId, b.id, "A.TXT")
+        assertNull(conflict.item)
+        assertEquals(ErrorKind.ALREADY_EXISTS, conflict.error)
+        assertEquals(
+            "/storage/b.txt",
+            manager.list().first { it.batchId == b.batchId && it.id == b.id }.originalPath,
+        )
+
+        val invalid = manager.rename(a.batchId, a.id, "bad/name")
+        assertNull(invalid.item)
+        assertEquals(ErrorKind.ILLEGAL_TARGET, invalid.error)
+
+        val unknown = manager.rename("missing", "item_0", "x.txt")
+        assertNull(unknown.item)
+        assertEquals(ErrorKind.NOT_FOUND, unknown.error)
+
+        val same = manager.rename(a.batchId, a.id, "a.txt")
+        assertEquals(a, same.item)
+        assertNull(same.error)
+    }
 }

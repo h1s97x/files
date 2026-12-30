@@ -95,6 +95,8 @@ sealed interface Overlay {
         val extracting: Boolean = false,
     ) : Overlay
 
+    data class TrashRename(val item: TrashItem, val issue: NameIssue? = null) : Overlay
+
     data class ClearTrashConfirm(val count: Int) : Overlay
 
     data class Preview(
@@ -106,8 +108,16 @@ sealed interface Overlay {
     ) : Overlay
 }
 
-/** 重命名撤销所需路径：撤销时把条目从新路径移回原路径。 */
-data class RenameUndo(val originalPath: String, val renamedPath: String)
+/**
+ * 重命名撤销所需路径：普通重命名撤销时把条目从新路径移回原路径；
+ * 回收站内重命名（[trashBatchId] / [trashItemId] 非空）撤销时把清单中的原路径改回旧名称。
+ */
+data class RenameUndo(
+    val originalPath: String,
+    val renamedPath: String,
+    val trashBatchId: String? = null,
+    val trashItemId: String? = null,
+)
 
 sealed interface UiEvent {
     data class Created(val name: String) : UiEvent
@@ -652,6 +662,10 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
         }
     }
 
+    fun requestTrashRename(item: TrashItem) {
+        _state.update { it.copy(overlay = Overlay.TrashRename(item)) }
+    }
+
     fun requestClearTrash() {
         val count = _state.value.trash.items.size
         if (count <= 0) return
@@ -1149,6 +1163,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
             when (val overlay = s.overlay) {
                 is Overlay.NewFolder -> if (overlay.issue != null) s.copy(overlay = overlay.copy(issue = null)) else s
                 is Overlay.Rename -> if (overlay.issue != null) s.copy(overlay = overlay.copy(issue = null)) else s
+                is Overlay.TrashRename -> if (overlay.issue != null) s.copy(overlay = overlay.copy(issue = null)) else s
                 else -> s
             }
         }
@@ -1158,6 +1173,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
         when (val overlay = _state.value.overlay) {
             is Overlay.NewFolder -> submitNewFolder(overlay, rawName)
             is Overlay.Rename -> submitRename(overlay, rawName)
+            is Overlay.TrashRename -> submitTrashRename(overlay, rawName)
             else -> Unit
         }
     }
@@ -1219,6 +1235,58 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
             } catch (_: Exception) {
                 _state.update { if (it.overlay is Overlay.Rename) it.copy(overlay = overlay.copy(issue = NameIssue.Failed(ErrorKind.IO_ERROR))) else it }
             }
+        }
+    }
+
+    private fun submitTrashRename(overlay: Overlay.TrashRename, rawName: String) {
+        val check = PathUtils.validateName(rawName)
+        if (check.error != null) {
+            _state.update {
+                if (it.overlay is Overlay.TrashRename) {
+                    it.copy(overlay = overlay.copy(issue = NameIssue.Invalid(check.error)))
+                } else {
+                    it
+                }
+            }
+            return
+        }
+        val item = overlay.item
+        if (check.cleanName == PathUtils.nameOf(item.originalPath)) {
+            _state.update { if (it.overlay is Overlay.TrashRename) it.copy(overlay = null) else it }
+            return
+        }
+        if (operationJob?.isActive == true) return
+        operationJob = viewModelScope.launch {
+            val result = try {
+                container.trashManager.rename(item.batchId, item.id, check.cleanName)
+            } catch (_: Exception) {
+                null
+            }
+            val renamed = result?.item
+            if (renamed == null) {
+                val kind = result?.error ?: ErrorKind.IO_ERROR
+                _state.update {
+                    if (it.overlay is Overlay.TrashRename) {
+                        it.copy(overlay = overlay.copy(issue = NameIssue.Failed(kind)))
+                    } else {
+                        it
+                    }
+                }
+                return@launch
+            }
+            _state.update { if (it.overlay is Overlay.TrashRename) it.copy(overlay = null) else it }
+            _events.tryEmit(
+                UiEvent.Renamed(
+                    name = PathUtils.nameOf(renamed.originalPath),
+                    undo = RenameUndo(
+                        originalPath = PathUtils.normalize(item.originalPath),
+                        renamedPath = PathUtils.normalize(renamed.originalPath),
+                        trashBatchId = renamed.batchId,
+                        trashItemId = renamed.id,
+                    ),
+                ),
+            )
+            afterMutation()
         }
     }
 
@@ -1303,7 +1371,23 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
         val renamedPath = PathUtils.normalize(undo.renamedPath)
         if (originalPath.isEmpty() || originalPath == renamedPath) return
         if (PathUtils.nameOf(originalPath).isEmpty()) return
+        val trashBatchId = undo.trashBatchId
+        val trashItemId = undo.trashItemId
         operationJob = viewModelScope.launch {
+            if (trashBatchId != null && trashItemId != null) {
+                val result = try {
+                    container.trashManager.rename(trashBatchId, trashItemId, PathUtils.nameOf(originalPath))
+                } catch (_: Exception) {
+                    null
+                }
+                if (result?.item == null) {
+                    _events.tryEmit(UiEvent.RenameUndoFailed(result?.error ?: ErrorKind.IO_ERROR))
+                    return@launch
+                }
+                _events.tryEmit(UiEvent.RenameUndone(PathUtils.nameOf(originalPath)))
+                afterMutation()
+                return@launch
+            }
             try {
                 container.fileSystem.moveTo(renamedPath, originalPath)
             } catch (e: FileOpException) {
