@@ -1,7 +1,14 @@
 # TODO — ZenKit Files
 
-> 当前版本：**0.0.1**（versionCode 1）；单测 155 个全部通过；debug APK 14,021,287 字节（`app/build/outputs/apk/debug/app-debug.apk`）。
-> 最近一次更新：2026-12-30。
+> 当前版本：**0.0.1**（versionCode 1）；单测 169 个全部通过（18 个测试类）；debug APK 12,715,404 字节（`app/build/outputs/apk/debug/app-debug.apk`）。
+> 最近一次更新：2026-12-31。
+
+## 已完成（0.0.2 本轮）
+
+- [x] 存储分析：新增 `StorageAnalyzer` 聚合（类型占用、顶层文件夹桶含根目录直属文件桶、大文件排行与截断上限）与 3 个 `StorageAnalyzerTest` 单测；新增 `StorageAnalysisScreen`（总览卡、Canvas 环形图、类型列表、文件夹占比条、大文件排行、扫描 / 空态 / 截断提示）与 `AnalysisListScreen`；点击类型 / 文件夹 / 大文件定位到列表或浏览页，删除走既有二次确认并移入回收站，删除后统计自动刷新；首页新增「存储分析」入口卡片；新增 1 个 ViewModel 用例。
+- [x] 归档能力升级：依赖引入 zip4j 2.11.5（Apache-2.0）、commons-compress 1.27.1（Apache-2.0）、xz 1.10（Public Domain）；`ZipArchive` 支持 ZIP64、AES / ZipCrypto 加密 ZIP 的密码流程（未输入 / 密码错误区分、失败清理残留）、7z 列表与解压（含内容加密 7z 密码与不安全条目跳过），兼容无时间戳 7z 条目；压缩仍为未加密标准 ZIP；新增 `ArchiveFormatsTest` 8 个用例（含手写 ZIP64 夹具）、`ArchiveFixtures` 与 2 个 ViewModel 密码流程用例。
+- [x] 构建与单测：`:app:testDebugUnitTest` 169 通过 / 0 失败（18 个测试类），`:app:assembleDebug` 成功，`:app:ktlintCheck` 0 告警；APK 12,715,404 字节；四项在 `--offline` 下通过（新增依赖预先缓存到 `F:/gradle`）。
+- [x] 文档同步：README / CHANGELOG / TODO / `docs/DEVICE_VERIFICATION.md` 第 15、16 节 / `docs/ENGINEERING.md`；版本号 0.0.1 → 0.0.2（versionCode 1 → 2）。
 
 ## 已完成（0.2.1 本轮）
 
@@ -55,6 +62,18 @@
 - [ ] 同目录刷新保留列表 / 刷新失败 Snackbar 路径。
 - [ ] TalkBack 实际朗读效果（仅补语义，未用读屏实测）。
 
+## 本轮（存储分析 / 归档能力升级）需真机验证
+
+> 逐条步骤见 [`docs/DEVICE_VERIFICATION.md`](docs/DEVICE_VERIFICATION.md) 第 15、16 节。
+
+- [ ] 存储分析：首页入口进入统计页展示总占用 / 类型环形图与列表 / 文件夹占比条 / 大文件排行；扫描中、空目录、截断提示正常。
+- [ ] 存储分析定位与删除：点击类型列表项与大文件进入对应列表；「定位」跳到所在目录；文件夹桶（含根目录直属文件桶）进入对应目录；列表内删除需二次确认，取消不删除，确认后移入回收站且统计自动刷新。
+- [ ] 存储分析深浅色与横竖屏：Canvas 环形图与占比条配色、长文件名截断、列表滚动正常。
+- [ ] 加密 ZIP（AES 与 ZipCrypto）：点击后提示输入密码；留空提示需要密码；错误密码提示密码错误且不残留解压目录；正确密码可查看条目并解压，内容完整。
+- [ ] 7z 归档与加密 7z：普通 7z 可查看条目并解压（含目录与嵌套路径）；内容加密 7z 未输入密码提示需要密码、错误密码提示密码错误、正确密码可解压；缺时间戳条目列表不崩溃（显示默认时间）。
+- [ ] ZIP64 归档与异常路径：含 ZIP64 结构的较大 ZIP 可浏览与解压；损坏压缩包 / 非 ZIP 改名文件提示失败原因不崩溃；含 `../` 或绝对路径条目标记并跳过。
+- [ ] 深色模式与横竖屏下密码输入弹窗、错误提示与解压进度状态正常。
+
 ## 本轮（回收站重命名 / ZIP 压缩解压）需真机验证
 
 > 逐条步骤见 [`docs/DEVICE_VERIFICATION.md`](docs/DEVICE_VERIFICATION.md) 第 10、11 节。
@@ -79,11 +98,12 @@
 ## 已知限制
 
 - 访问方式为 `MANAGE_EXTERNAL_STORAGE` 直接访问共享存储（非 SAF），上架需说明用途。
-- 单测覆盖 `domain/`、`data/LocalFileSystem` 与 `FilesViewModel` 状态机（155 个），无 Compose UI 自动化测试。
+- 单测覆盖 `domain/`、`data/LocalFileSystem` 与 `FilesViewModel` 状态机（169 个），无 Compose UI 自动化测试。
 - 全盘索引为内存扫描：最多 30,000 个文件、搜索最多返回 200 条，超出截断提示；跳过隐藏目录与根目录 `Android`。
 - 分类为扩展名启发式；下载分类包含 `Download` / `Downloads` 内所有文件（可能与安装包等重复计数）。
 - 回收站仅保留 7 天 / 200 条（应用私有目录），卸载或清除数据即丢失；重命名撤销仅在 Snackbar 展示期间可用（浏览页原位置被占用或源条目丢失时失败；回收站内仅校验清单内重名，恢复时按新名称自动改名）；无跨存储（SD 卡 / U 盘）。
-- ZIP 仅支持标准 ZIP（deflate），无加密、分卷与 7z / RAR；进度按条目数推进，压缩不支持中途取消。
+- 压缩包：支持 ZIP / ZIP64 与加密 ZIP（AES / ZipCrypto）浏览解压、7z 浏览解压（含内容加密）；不支持 RAR / TAR / 分卷与加密 7z 头部（需列表前置密码时走密码弹窗，但未用真实头部加密 7z 样本单测覆盖）；仍不创建加密 ZIP / 7z，压缩进度按条目数推进且不支持中途取消。
+- 存储分析基于全盘内存索引（最多 30,000 文件），统计不含文件夹本身大小，文件数为常规文件数，超出索引上限时统计不完整。
 
 ## 后续版本候选
 
@@ -91,4 +111,4 @@
 - [ ] Compose UI 测试（离线缓存缺少 Robolectric 的 `android-all` 运行时，已缓存的 `ui-test` 1.13.0 与项目 Compose 1.7.8 不匹配，暂无法离线跑通）
 - [ ] 第三方应用打开 / APK 安装的真机实测（打开器结果分支已有 ViewModel 单测兜底）
 - [ ] 预览图片 EXIF 方向纠正与手势缩放（当前仅按 BitmapFactory 默认方向适配显示，可供后续版本评估）
-- [ ] ZIP 压缩取消与字节级进度、加密 / 分卷等扩展格式（需额外依赖或原生库，评估后决定）
+- [ ] ZIP / 7z 压缩中途取消与字节级进度、加密 ZIP / 7z 创建、RAR / TAR / 分卷包支持（需额外依赖或原生库，评估后决定）

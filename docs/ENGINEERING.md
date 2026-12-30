@@ -1,6 +1,6 @@
 # 工程化基线（ZenKit Files）
 
-更新于 2026-12-30。记录本仓 CI、测试、覆盖率与静态检查的现状。
+更新于 2026-12-31。记录本仓 CI、测试、覆盖率与静态检查的现状。
 
 构建环境：Gradle `9.8.2`、AGP `9.4.1`、Kotlin `2.4.21`、JVM `17`。
 
@@ -20,12 +20,12 @@
 
 - Gradle 缓存：声明 `gradle:/root/.gradle:copy-on-write` 数据卷。
 
-## 本地基线（2026-12-30）
+## 本地基线（2026-12-31）
 
-- `:app:testDebugUnitTest`：16 个测试类、155 项单元测试全部通过（0 失败 / 0 错误 / 0 跳过）。
-- `:app:assembleDebug`：构建成功，产物 `app/build/outputs/apk/debug/app-debug.apk`（14,021,287 字节）。
+- `:app:testDebugUnitTest`：18 个测试类、169 项单元测试全部通过（0 失败 / 0 错误 / 0 跳过）。
+- `:app:assembleDebug`：构建成功，产物 `app/build/outputs/apk/debug/app-debug.apk`（12,715,404 字节）。
 - `:app:ktlintCheck`：主源码、单测源码与 Kotlin 脚本均通过，0 项告警。
-- 本地命令：`./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck`（未运行 `gradlew --stop`）。
+- 本地命令：`./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck`（未运行 `gradlew --stop`）；本轮新增依赖 zip4j 2.11.5、commons-compress 1.27.1、xz 1.10 均为宽松许可（Apache-2.0 / Public Domain），新增依赖已缓存到本地 Gradle 目录后离线通过。
 
 ## 覆盖率（Kover）
 
@@ -38,7 +38,7 @@
   ```
 
   报告位置：`app/build/reports/kover/htmlDebug/index.html`、`app/build/reports/kover/reportDebug.xml`。报告任务会自动触发该构建变体的单元测试。
-- 基线（2026-12-30，`:app` debug 变体，126 项 JVM 单元测试时测量；新增预览 / 重命名撤销 / 回收站重命名 / ZIP 压缩解压用例后未重测覆盖率）：
+- 基线（2026-12-30，`:app` debug 变体，126 项 JVM 单元测试时测量；新增预览 / 重命名撤销 / 回收站重命名 / ZIP 压缩解压 / 存储分析 / 归档升级用例后未重测覆盖率）：
 
   | 指标 | 已覆盖 / 总数 | 覆盖率 |
   | --- | --- | --- |
