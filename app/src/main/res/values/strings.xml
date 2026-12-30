@@ -221,6 +221,8 @@
     <string name="event_paste_partial">完成 %1$d 项，%2$d 项失败：%3$s</string>
     <string name="event_paste_partial_skipped">完成 %1$d 项，跳过 %2$d 项，%3$d 项失败：%4$s</string>
     <string name="event_paste_cancelled">已取消，完成 %1$d 项</string>
+    <string name="event_extract_cancelled">已取消解压</string>
+    <string name="event_compress_cancelled">已取消压缩</string>
     <string name="event_paste_nothing">没有可粘贴的项目</string>
     <string name="event_copied">已复制 %1$d 项到剪贴板</string>
     <string name="event_cut">已剪切 %1$d 项到剪贴板</string>

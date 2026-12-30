@@ -1061,6 +1061,63 @@ class FilesViewModelTest {
     }
 
     @Test
+    fun cancelExtractArchiveDeletesFolderAndEmitsCancelled() = vmTest { h ->
+        advanceUntilIdle()
+        val dir = java.nio.file.Files.createTempDirectory("zenkit-extract-cancel").toFile()
+        try {
+            val payload = ByteArray(4 * 1024 * 1024)
+            java.util.Random(11).nextBytes(payload)
+            val payloadFile = java.io.File(dir, "big.bin").apply { writeBytes(payload) }
+            val zip = java.io.File(dir, "bundle.zip")
+            com.zenkit.files.domain.ZipArchive.compress(listOf(payloadFile.path), zip.path)
+            payloadFile.delete()
+            h.vm.openArchive(FileEntry(zip.absolutePath, zip.name, isDirectory = false))
+            awaitUntil {
+                val overlay = h.vm.state.value.overlay
+                overlay is Overlay.Archive && !overlay.loading && overlay.listing != null
+            }
+            h.vm.extractArchive()
+            runCurrent()
+            h.vm.cancelOperation()
+            awaitUntil { h.events.any { it is UiEvent.ExtractCancelled } }
+            assertFalse(java.io.File(dir, "bundle").exists())
+            assertNull(h.vm.state.value.operation)
+            assertTrue(h.events.none { it is UiEvent.Extracted || it is UiEvent.ExtractFailed })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cancelCompressEmitsCancelledAndDeletesTemp() {
+        val dir = java.nio.file.Files.createTempDirectory("zenkit-compress-cancel").toFile()
+        val root = com.zenkit.files.domain.PathUtils.normalize(dir.absolutePath)
+        try {
+            val bytes = ByteArray(4 * 1024 * 1024)
+            java.util.Random(13).nextBytes(bytes)
+            java.io.File(dir, "big.bin").writeBytes(bytes)
+            val fake = FakeFileSystem().dir(root).file("$root/big.bin", size = bytes.size.toLong())
+            vmTest(fs = fake, root = root) { h ->
+                advanceUntilIdle()
+                h.vm.openRoot()
+                awaitUntil { !h.vm.state.value.browser.loading && h.vm.state.value.browser.entries.isNotEmpty() }
+                h.vm.toggleSelect("$root/big.bin")
+                h.vm.requestCompressSelected()
+                h.vm.submitName("bundle")
+                runCurrent()
+                h.vm.cancelOperation()
+                awaitUntil { h.events.any { it is UiEvent.CompressCancelled } }
+                assertFalse(java.io.File(dir, "bundle.zip").exists())
+                assertFalse(java.io.File(dir, "bundle.zip.part").exists())
+                assertNull(h.vm.state.value.operation)
+                assertTrue(h.events.none { it is UiEvent.Compressed || it is UiEvent.CompressFailed })
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun trashRenameUpdatesManifestAndUndoRestoresOriginalName() = vmTest { h ->
         advanceUntilIdle()
         h.deps.trashManager.moveToTrash(listOf("/storage/a.txt"))

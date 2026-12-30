@@ -71,6 +71,9 @@ class ArchivePasswordException(
     cause: Throwable? = null,
 ) : IOException(if (wrong) "密码错误" else "需要密码", cause)
 
+/** 用户取消了压缩或解压操作，临时产物已清理。 */
+class ArchiveCancelException : IOException("已取消")
+
 /**
  * 压缩包读取、解压与压缩创建。
  * - ZIP：支持标准 / ZIP64、ZipCrypto 与 AES 加密读取；创建未加密 ZIP 或 AES-256 加密 ZIP（zip4j，Apache-2.0）。
@@ -257,17 +260,19 @@ object ZipArchive {
         archivePath: String,
         destDir: String,
         password: String? = null,
+        isCancelled: () -> Boolean = { false },
         onProgress: (done: Int, total: Int, name: String) -> Unit = { _, _, _ -> },
     ): ExtractSummary {
+        checkCancelled(isCancelled)
         val source = ArchiveSource.of(File(archivePath))
         val effectivePassword = password?.takeIf { it.isNotEmpty() }
         return when (val format = formatOf(source)) {
-            ArchiveFormat.ZIP -> extractZip(source, destDir, effectivePassword, onProgress)
-            ArchiveFormat.SEVEN_Z -> extractSevenZ(source, destDir, effectivePassword, onProgress)
+            ArchiveFormat.ZIP -> extractZip(source, destDir, effectivePassword, isCancelled, onProgress)
+            ArchiveFormat.SEVEN_Z -> extractSevenZ(source, destDir, effectivePassword, isCancelled, onProgress)
             ArchiveFormat.TAR, ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_XZ ->
-                extractTar(source, destDir, format, onProgress)
+                extractTar(source, destDir, format, isCancelled, onProgress)
             ArchiveFormat.GZIP, ArchiveFormat.BZIP2, ArchiveFormat.XZ ->
-                extractCompressed(source, destDir, format, onProgress)
+                extractCompressed(source, destDir, format, isCancelled, onProgress)
         }
     }
 
@@ -275,6 +280,7 @@ object ZipArchive {
         source: ArchiveSource,
         destDir: String,
         password: String?,
+        isCancelled: () -> Boolean,
         onProgress: (done: Int, total: Int, name: String) -> Unit,
     ): ExtractSummary {
         val zip = openZip(source.file, password)
@@ -288,6 +294,7 @@ object ZipArchive {
             var failed = 0
             val buffer = ByteArray(BUFFER_SIZE)
             headers.forEachIndexed { index, header ->
+                checkCancelled(isCancelled)
                 val name = header.fileName
                 if (!isSafeEntryName(name)) {
                     skipped++
@@ -310,11 +317,14 @@ object ZipArchive {
                         }
                         zip.getInputStream(header).use { input ->
                             FileOutputStream(target).use { output ->
-                                copyStream(input, output, buffer)
+                                copyStream(input, output, buffer, isCancelled)
                             }
                         }
                         files++
                     }
+                } catch (e: ArchiveCancelException) {
+                    runCatching { if (!header.isDirectory) target.delete() }
+                    throw e
                 } catch (e: ArchivePasswordException) {
                     throw e
                 } catch (e: ZipException) {
@@ -345,6 +355,7 @@ object ZipArchive {
         source: ArchiveSource,
         destDir: String,
         password: String?,
+        isCancelled: () -> Boolean,
         onProgress: (done: Int, total: Int, name: String) -> Unit,
     ): ExtractSummary {
         val seven = openSevenZ(source, password)
@@ -358,6 +369,7 @@ object ZipArchive {
             var failed = 0
             val buffer = ByteArray(BUFFER_SIZE)
             entries.forEachIndexed { index, entry ->
+                checkCancelled(isCancelled)
                 val name = entry.name
                 if (entry.isAntiItem || !isSafeEntryName(name)) {
                     skipped++
@@ -381,7 +393,7 @@ object ZipArchive {
                         if (entry.hasStream()) {
                             archive.getInputStream(entry).use { input ->
                                 FileOutputStream(target).use { output ->
-                                    copyStream(input, output, buffer)
+                                    copyStream(input, output, buffer, isCancelled)
                                 }
                             }
                         } else {
@@ -389,6 +401,9 @@ object ZipArchive {
                         }
                         files++
                     }
+                } catch (e: ArchiveCancelException) {
+                    runCatching { if (!entry.isDirectory) target.delete() }
+                    throw e
                 } catch (e: ArchivePasswordException) {
                     throw e
                 } catch (e: PasswordRequiredException) {
@@ -422,9 +437,10 @@ object ZipArchive {
         source: ArchiveSource,
         destDir: String,
         format: ArchiveFormat,
+        isCancelled: () -> Boolean,
         onProgress: (done: Int, total: Int, name: String) -> Unit,
     ): ExtractSummary {
-        val total = countTarEntries(source, format)
+        val total = countTarEntries(source, format, isCancelled)
         openTarStream(source, format).use { tar ->
             val dest = openDestRoot(destDir)
             var files = 0
@@ -434,6 +450,7 @@ object ZipArchive {
             var index = 0
             val buffer = ByteArray(BUFFER_SIZE)
             while (true) {
+                checkCancelled(isCancelled)
                 val entry = tar.nextEntry ?: break
                 index++
                 val name = entry.name
@@ -458,10 +475,13 @@ object ZipArchive {
                             throw IOException("mkdir failed")
                         }
                         FileOutputStream(target).use { output ->
-                            copyStream(tar, output, buffer)
+                            copyStream(tar, output, buffer, isCancelled)
                         }
                         files++
                     }
+                } catch (e: ArchiveCancelException) {
+                    runCatching { if (!entry.isDirectory) target.delete() }
+                    throw e
                 } catch (_: IOException) {
                     runCatching { if (!entry.isDirectory) target.delete() }
                     failed++
@@ -484,8 +504,10 @@ object ZipArchive {
         source: ArchiveSource,
         destDir: String,
         format: ArchiveFormat,
+        isCancelled: () -> Boolean,
         onProgress: (done: Int, total: Int, name: String) -> Unit,
     ): ExtractSummary {
+        checkCancelled(isCancelled)
         val name = compressedEntryName(source.logicalName, compressedSuffix(format))
         val dest = openDestRoot(destDir)
         if (!isSafeEntryName(name)) {
@@ -503,10 +525,13 @@ object ZipArchive {
                 val parent = target.parentFile
                 if (parent != null && !parent.exists() && !parent.mkdirs()) throw IOException("mkdir failed")
                 FileOutputStream(target).use { output ->
-                    copyStream(input, output, buffer)
+                    copyStream(input, output, buffer, isCancelled)
                 }
                 onProgress(1, 1, name)
                 ExtractSummary(extractedFiles = 1, extractedDirs = 0, skippedUnsafe = 0, failed = 0)
+            } catch (e: ArchiveCancelException) {
+                runCatching { target.delete() }
+                throw e
             } catch (_: IOException) {
                 runCatching { target.delete() }
                 onProgress(1, 1, name)
@@ -522,10 +547,18 @@ object ZipArchive {
     private fun isUnsafeTarLink(entry: TarArchiveEntry): Boolean =
         entry.isSymbolicLink || entry.isLink || entry.isCharacterDevice || entry.isBlockDevice || entry.isFIFO
 
-    private fun countTarEntries(source: ArchiveSource, format: ArchiveFormat): Int {
+    private fun countTarEntries(
+        source: ArchiveSource,
+        format: ArchiveFormat,
+        isCancelled: () -> Boolean = { false },
+    ): Int {
         openTarStream(source, format).use { tar ->
             var count = 0
-            while (tar.nextEntry != null) count++
+            while (true) {
+                checkCancelled(isCancelled)
+                if (tar.nextEntry == null) break
+                count++
+            }
             return count
         }
     }
@@ -725,12 +758,22 @@ object ZipArchive {
             buffer.copyOfRange(TAR_MAGIC_OFFSET, TAR_MAGIC_OFFSET + USTAR_MAGIC.size).contentEquals(USTAR_MAGIC)
     }
 
-    private fun copyStream(input: InputStream, output: java.io.OutputStream, buffer: ByteArray) {
+    private fun copyStream(
+        input: InputStream,
+        output: java.io.OutputStream,
+        buffer: ByteArray,
+        isCancelled: () -> Boolean = { false },
+    ) {
         while (true) {
+            checkCancelled(isCancelled)
             val read = input.read(buffer)
             if (read < 0) break
             output.write(buffer, 0, read)
         }
+    }
+
+    private fun checkCancelled(isCancelled: () -> Boolean) {
+        if (isCancelled()) throw ArchiveCancelException()
     }
 
     private class DestRoot(private val root: File) {
@@ -767,8 +810,10 @@ object ZipArchive {
         archivePath: String,
         format: CompressFormat = CompressFormat.ZIP,
         password: String? = null,
+        isCancelled: () -> Boolean = { false },
         onProgress: (done: Int, total: Int, name: String) -> Unit = { _, _, _ -> },
     ): CompressSummary {
+        checkCancelled(isCancelled)
         if (sources.isEmpty()) throw IOException("没有可压缩的条目")
         val dest = File(archivePath).absoluteFile
         val parent = dest.parentFile ?: throw IOException("压缩包目标路径无效：$archivePath")
@@ -820,11 +865,11 @@ object ZipArchive {
         val summary = try {
             when (format) {
                 CompressFormat.ZIP -> if (effectivePassword == null) {
-                    writePlainZip(temp, planned, onProgress)
+                    writePlainZip(temp, planned, isCancelled, onProgress)
                 } else {
-                    writeEncryptedZip(temp, planned, effectivePassword, onProgress)
+                    writeEncryptedZip(temp, planned, effectivePassword, isCancelled, onProgress)
                 }
-                CompressFormat.SEVEN_Z -> writeSevenZ(temp, planned, effectivePassword, onProgress)
+                CompressFormat.SEVEN_Z -> writeSevenZ(temp, planned, effectivePassword, isCancelled, onProgress)
             }
         } catch (e: Throwable) {
             temp.delete()
@@ -840,6 +885,7 @@ object ZipArchive {
     private fun writePlainZip(
         temp: File,
         planned: List<PlannedEntry>,
+        isCancelled: () -> Boolean,
         onProgress: (done: Int, total: Int, name: String) -> Unit,
     ): CompressSummary {
         var files = 0
@@ -848,6 +894,7 @@ object ZipArchive {
         ZipOutputStream(FileOutputStream(temp)).use { out ->
             val total = planned.size
             for (index in planned.indices) {
+                checkCancelled(isCancelled)
                 val item = planned[index]
                 val entry = ZipEntry(item.name)
                 val modified = item.file.lastModified()
@@ -858,7 +905,7 @@ object ZipArchive {
                     dirs++
                 } else {
                     FileInputStream(item.file).use { input ->
-                        copyStream(input, out, buffer)
+                        copyStream(input, out, buffer, isCancelled)
                     }
                     out.closeEntry()
                     files++
@@ -873,6 +920,7 @@ object ZipArchive {
         temp: File,
         planned: List<PlannedEntry>,
         password: String,
+        isCancelled: () -> Boolean,
         onProgress: (done: Int, total: Int, name: String) -> Unit,
     ): CompressSummary {
         var files = 0
@@ -881,6 +929,7 @@ object ZipArchive {
         Zip4jOutputStream(FileOutputStream(temp), password.toCharArray()).use { out ->
             val total = planned.size
             for (index in planned.indices) {
+                checkCancelled(isCancelled)
                 val item = planned[index]
                 val modified = item.file.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
                 val params = ZipParameters().apply {
@@ -902,7 +951,7 @@ object ZipArchive {
                     dirs++
                 } else {
                     FileInputStream(item.file).use { input ->
-                        copyStream(input, out, buffer)
+                        copyStream(input, out, buffer, isCancelled)
                     }
                     files++
                 }
@@ -917,10 +966,12 @@ object ZipArchive {
         temp: File,
         planned: List<PlannedEntry>,
         password: String?,
+        isCancelled: () -> Boolean,
         onProgress: (done: Int, total: Int, name: String) -> Unit,
     ): CompressSummary {
         var files = 0
         var dirs = 0
+        val buffer = ByteArray(BUFFER_SIZE)
         val output = if (password == null) {
             SevenZOutputFile(temp)
         } else {
@@ -929,6 +980,7 @@ object ZipArchive {
         output.use { out ->
             val total = planned.size
             for (index in planned.indices) {
+                checkCancelled(isCancelled)
                 val item = planned[index]
                 val entry = SevenZArchiveEntry()
                 entry.setName(item.name)
@@ -946,7 +998,12 @@ object ZipArchive {
                     if (modified > 0L) entry.setLastModifiedTime(FileTime.fromMillis(modified))
                     out.putArchiveEntry(entry)
                     FileInputStream(item.file).use { input ->
-                        out.write(input)
+                        while (true) {
+                            checkCancelled(isCancelled)
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            out.write(buffer, 0, read)
+                        }
                     }
                     out.closeArchiveEntry()
                     files++

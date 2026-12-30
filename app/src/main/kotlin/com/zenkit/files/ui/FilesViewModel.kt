@@ -12,6 +12,7 @@ import com.zenkit.files.data.PreviewContent
 import com.zenkit.files.data.PreviewLoadResult
 import com.zenkit.files.domain.AnalysisListTarget
 import com.zenkit.files.domain.AppearanceSettings
+import com.zenkit.files.domain.ArchiveCancelException
 import com.zenkit.files.domain.ArchiveListing
 import com.zenkit.files.domain.ArchivePasswordException
 import com.zenkit.files.domain.CategoryAnalyzer
@@ -177,8 +178,10 @@ sealed interface UiEvent {
     data object InstallPermissionRequired : UiEvent
     data class Extracted(val folderName: String, val summary: ExtractSummary, val folderPath: String = "") : UiEvent
     data class ExtractFailed(val kind: ErrorKind) : UiEvent
+    data object ExtractCancelled : UiEvent
     data class Compressed(val archivePath: String, val summary: CompressSummary) : UiEvent
     data class CompressFailed(val kind: ErrorKind) : UiEvent
+    data object CompressCancelled : UiEvent
     data class TrashCleared(val count: Int) : UiEvent
 }
 
@@ -635,6 +638,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
         if (archiveJob?.isActive == true) return
         val entry = overlay.entry
         val targetDir = overlay.destDir?.takeIf { it.isNotBlank() } ?: PathUtils.parent(entry.path)
+        cancelOperation = false
         archiveJob = viewModelScope.launch {
             _state.update { s ->
                 val o = s.overlay
@@ -676,18 +680,23 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
             val dest = File(parent, folderName)
             var failureKind: ErrorKind? = null
             var passwordError: ArchivePasswordException? = null
+            var cancelled = false
             val summary = try {
                 withContext(Dispatchers.IO) {
                     ZipArchive.extract(
                         archivePath = entry.path,
                         destDir = dest.absolutePath,
                         password = overlay.password?.takeIf { it.isNotEmpty() },
+                        isCancelled = { cancelOperation },
                     ) { done, total, name ->
                         updateArchiveProgress(done, total, name)
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
+            } catch (e: ArchiveCancelException) {
+                cancelled = true
+                null
             } catch (e: ArchivePasswordException) {
                 passwordError = e
                 null
@@ -722,7 +731,11 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
                 )
             }
             if (summary == null) {
-                _events.tryEmit(UiEvent.ExtractFailed(failureKind ?: ErrorKind.IO_ERROR))
+                if (cancelled) {
+                    _events.tryEmit(UiEvent.ExtractCancelled)
+                } else {
+                    _events.tryEmit(UiEvent.ExtractFailed(failureKind ?: ErrorKind.IO_ERROR))
+                }
             } else {
                 _events.tryEmit(UiEvent.Extracted(folderName, summary, PathUtils.normalize(dest.absolutePath)))
                 afterMutation()
@@ -913,6 +926,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
                 s
             }
         }
+        cancelOperation = false
         operationJob = viewModelScope.launch {
             val target = File(targetDir)
             if (!target.isDirectory || overlay.entries.isEmpty()) {
@@ -935,6 +949,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
                 )
             }
             var failureKind: ErrorKind? = null
+            var cancelled = false
             val summary = try {
                 withContext(Dispatchers.IO) {
                     ZipArchive.compress(
@@ -942,12 +957,16 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
                         archivePath,
                         format = overlay.format,
                         password = overlay.password.takeIf { it.isNotEmpty() },
+                        isCancelled = { cancelOperation },
                     ) { done, total, name ->
                         updateArchiveProgress(done, total, name)
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
+            } catch (e: ArchiveCancelException) {
+                cancelled = true
+                null
             } catch (e: Exception) {
                 failureKind = archiveErrorKind(e)
                 null
@@ -955,7 +974,11 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
                 _state.update { it.copy(operation = null) }
             }
             if (summary == null) {
-                _events.tryEmit(UiEvent.CompressFailed(failureKind ?: ErrorKind.IO_ERROR))
+                if (cancelled) {
+                    _events.tryEmit(UiEvent.CompressCancelled)
+                } else {
+                    _events.tryEmit(UiEvent.CompressFailed(failureKind ?: ErrorKind.IO_ERROR))
+                }
             } else {
                 _events.tryEmit(UiEvent.Compressed(archivePath, summary))
                 afterMutation()
@@ -1652,7 +1675,8 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
     }
 
     fun cancelOperation() {
-        if (_state.value.operation?.kind == OpKind.PASTE) cancelOperation = true
+        val kind = _state.value.operation?.kind ?: return
+        if (kind != OpKind.DELETE) cancelOperation = true
     }
 
     // ---------- 新建 / 重命名 / 删除 ----------

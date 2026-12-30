@@ -377,11 +377,13 @@ private fun UiEvent.message(context: Context): String = when (this) {
         }
     }
     is UiEvent.ExtractFailed -> context.getString(R.string.event_extract_failed, context.getString(kind.labelRes()))
+    UiEvent.ExtractCancelled -> context.getString(R.string.event_extract_cancelled)
     is UiEvent.Compressed -> context.getString(
         R.string.event_compressed,
         summary.files,
         com.zenkit.files.domain.PathUtils.nameOf(archivePath).ifEmpty { archivePath },
     )
     is UiEvent.CompressFailed -> context.getString(R.string.event_compress_failed, context.getString(kind.labelRes()))
+    UiEvent.CompressCancelled -> context.getString(R.string.event_compress_cancelled)
     is UiEvent.TrashCleared -> context.getString(R.string.event_trash_cleared, count)
 }

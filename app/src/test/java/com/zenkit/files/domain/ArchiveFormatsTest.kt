@@ -598,4 +598,33 @@ class ArchiveFormatsTest {
         assertEquals(0, summary.failed)
         assertEquals(content, File(dest, "data.bin").readText())
     }
+
+    @Test
+    fun cancelsExtractionMidCopyAndRemovesPartialFile() = withTempDir { dir ->
+        val payload = ByteArray(200 * 1024)
+        java.util.Random(7).nextBytes(payload)
+        val source = File(dir, "big.bin").apply { writeBytes(payload) }
+        val archive = File(dir, "big.zip")
+        ZipArchive.compress(listOf(source.path), archive.path)
+        val dest = File(dir, "out")
+        var checks = 0
+        assertFailsWith<ArchiveCancelException> {
+            ZipArchive.extract(archive.path, dest.path, isCancelled = { ++checks > 2 })
+        }
+        assertFalse(File(dest, "big.bin").exists())
+    }
+
+    @Test
+    fun cancelsCompressionAndRemovesTempFile() = withTempDir { dir ->
+        val payload = ByteArray(200 * 1024)
+        java.util.Random(9).nextBytes(payload)
+        val source = File(dir, "big.bin").apply { writeBytes(payload) }
+        val target = File(dir, "out.zip")
+        var checks = 0
+        assertFailsWith<ArchiveCancelException> {
+            ZipArchive.compress(listOf(source.path), target.path, isCancelled = { ++checks > 2 })
+        }
+        assertFalse(target.exists())
+        assertFalse(File(dir, "out.zip.part").exists())
+    }
 }

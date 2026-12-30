@@ -985,7 +985,7 @@ fun OperationDialog(
             }
         },
         confirmButton = {
-            if (op.kind == OpKind.PASTE) {
+            if (op.kind != OpKind.DELETE) {
                 TextButton(
                     onClick = onCancel,
                     colors = ButtonDefaults.textButtonColors(contentColor = palette.body),
