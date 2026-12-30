@@ -8,11 +8,14 @@ import com.zenkit.files.data.PreviewContent
 import com.zenkit.files.data.PreviewLoadResult
 import com.zenkit.files.data.PreviewLoader
 import com.zenkit.files.data.RecentFilesStore
+import com.zenkit.files.domain.AnalysisListTarget
 import com.zenkit.files.domain.AppearanceSettings
+import com.zenkit.files.domain.ArchiveFixtures
 import com.zenkit.files.domain.ClipboardMode
 import com.zenkit.files.domain.ErrorKind
 import com.zenkit.files.domain.FakeFileSystem
 import com.zenkit.files.domain.FileEntry
+import com.zenkit.files.domain.FileKind
 import com.zenkit.files.domain.FileManager
 import com.zenkit.files.domain.FileSystem
 import com.zenkit.files.domain.FontScaleOption
@@ -42,6 +45,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import net.lingala.zip4j.model.enums.EncryptionMethod
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -1441,5 +1445,203 @@ class FilesViewModelTest {
             assertNull(h.vm.state.value.overlay)
         }
         dir.deleteRecursively()
+    }
+
+    @Test
+    fun storageAnalysisShowsTypesFoldersLargeFilesAndLocates() {
+        val fs = FakeFileSystem()
+            .dir("/storage")
+            .dir("/app/trash")
+            .dir("/storage/docs")
+            .dir("/storage/media")
+            .file("/storage/data.bin", size = 100)
+            .file("/storage/archive.zip", size = 400)
+            .file("/storage/docs/report.pdf", size = 300)
+            .file("/storage/media/pic.png", size = 500)
+            .file("/storage/media/clip.mp4", size = 700)
+        vmTest(fs = fs) { h ->
+            advanceUntilIdle()
+            h.vm.openAnalysis()
+            awaitUntil {
+                val s = h.vm.state.value
+                s.route == Route.Analysis && s.analysis.analysis != null &&
+                    !s.analysis.loading && !s.analysis.scanning
+            }
+            val analysis = assertNotNull(h.vm.state.value.analysis.analysis)
+            assertEquals(2000L, analysis.totalBytes)
+            assertEquals(5, analysis.totalFiles)
+            assertEquals(
+                listOf(FileKind.VIDEO, FileKind.IMAGE, FileKind.ARCHIVE, FileKind.DOCUMENT, FileKind.OTHER),
+                analysis.types.map { it.kind },
+            )
+            assertEquals(listOf("media", "", "docs"), analysis.folders.map { it.name })
+            assertEquals(1200L, analysis.folders.first().totalBytes)
+            val rootBucket = analysis.folders[1]
+            assertTrue(rootBucket.isRoot)
+            assertEquals(500L, rootBucket.totalBytes)
+            assertEquals("clip.mp4", analysis.largeFiles.first().name)
+
+            h.vm.openAnalysisKind(FileKind.DOCUMENT)
+            awaitUntil {
+                val s = h.vm.state.value
+                s.route == Route.AnalysisList(AnalysisListTarget.Kind(FileKind.DOCUMENT)) && !s.analysis.loading
+            }
+            assertEquals(listOf("report.pdf"), h.vm.state.value.analysis.listEntries.map { it.name })
+            val report = h.vm.state.value.analysis.listEntries.single()
+            h.vm.locateAnalysisEntry(report)
+            awaitUntil { h.vm.state.value.route == Route.Browser("/storage/docs") && !h.vm.state.value.browser.loading }
+            assertTrue(h.vm.state.value.browser.entries.any { it.name == "report.pdf" })
+
+            h.vm.openAnalysis()
+            awaitUntil { h.vm.state.value.route == Route.Analysis && h.vm.state.value.analysis.analysis != null }
+            h.vm.openAnalysisFolder("/storage/media", isRoot = false)
+            awaitUntil { h.vm.state.value.route == Route.Browser("/storage/media") && !h.vm.state.value.browser.loading }
+            assertTrue(h.vm.state.value.browser.entries.any { it.name == "pic.png" })
+
+            h.vm.openLargeFiles()
+            awaitUntil {
+                val s = h.vm.state.value
+                s.route == Route.AnalysisList(AnalysisListTarget.Large) && s.analysis.listEntries.size == 5
+            }
+            assertEquals(listOf("clip.mp4", "pic.png", "archive.zip", "report.pdf", "data.bin"), h.vm.state.value.analysis.listEntries.map { it.name })
+
+            h.vm.openAnalysis()
+            awaitUntil { h.vm.state.value.route == Route.Analysis && h.vm.state.value.analysis.analysis != null }
+            h.vm.openAnalysisFolder("/storage", isRoot = true)
+            awaitUntil { h.vm.state.value.route == Route.Browser("/storage") && !h.vm.state.value.browser.loading }
+
+            h.vm.openAnalysis()
+            awaitUntil { h.vm.state.value.route == Route.Analysis && h.vm.state.value.analysis.analysis != null }
+            val clip = assertNotNull(h.fs.entry("/storage/media/clip.mp4"))
+            h.vm.requestDelete(clip)
+            val confirm = assertIs<Overlay.DeleteConfirm>(h.vm.state.value.overlay)
+            assertEquals(listOf(clip), confirm.entries)
+            h.vm.dismissOverlay()
+            assertNull(h.vm.state.value.overlay)
+            assertTrue(h.fs.exists("/storage/media/clip.mp4"))
+
+            h.vm.requestDelete(clip)
+            assertIs<Overlay.DeleteConfirm>(h.vm.state.value.overlay)
+            h.vm.confirmDelete()
+            awaitUntil { h.events.any { it is UiEvent.Deleted } }
+            assertFalse(h.fs.exists("/storage/media/clip.mp4"))
+            awaitUntil {
+                val a = h.vm.state.value.analysis.analysis
+                a != null && a.totalBytes == 1300L && a.largeFiles.none { it.name == "clip.mp4" }
+            }
+            assertEquals(4, h.vm.state.value.analysis.analysis?.totalFiles)
+        }
+    }
+
+    @Test
+    fun aesArchivePromptsForPasswordAndRetriesExtraction() {
+        val dir = java.nio.file.Files.createTempDirectory("zenkit-aes-vm").toFile()
+        val archive = java.io.File(dir, "aes.zip")
+        try {
+            ArchiveFixtures.encryptedZip(
+                file = archive,
+                entryName = "secret/note.txt",
+                content = "aes-vm-content",
+                password = "secret",
+                method = EncryptionMethod.AES,
+            )
+            vmTest { h ->
+                advanceUntilIdle()
+                h.vm.openEntry(FileEntry(archive.absolutePath, archive.name, isDirectory = false))
+                awaitUntil {
+                    val o = h.vm.state.value.overlay
+                    o is Overlay.Archive && !o.loading && o.passwordRequired && o.listing == null
+                }
+                assertNull(h.vm.state.value.overlay.let { (it as Overlay.Archive).listing })
+                h.vm.unlockArchive()
+                assertTrue(assertIs<Overlay.Archive>(h.vm.state.value.overlay).passwordRequired)
+
+                h.vm.updateArchivePassword("wrong")
+                val edited = assertIs<Overlay.Archive>(h.vm.state.value.overlay)
+                assertFalse(edited.passwordRequired)
+                assertFalse(edited.passwordWrong)
+                h.vm.unlockArchive()
+                awaitUntil {
+                    val o = h.vm.state.value.overlay
+                    o is Overlay.Archive && !o.loading && o.listing != null
+                }
+                val unlocked = assertIs<Overlay.Archive>(h.vm.state.value.overlay)
+                assertFalse(unlocked.passwordWrong)
+                assertTrue(assertNotNull(unlocked.listing).encrypted)
+
+                h.vm.extractArchive()
+                awaitUntil {
+                    val o = h.vm.state.value.overlay
+                    o is Overlay.Archive && !o.extracting && o.passwordWrong
+                }
+                val wrongOverlay = assertIs<Overlay.Archive>(h.vm.state.value.overlay)
+                assertFalse(wrongOverlay.passwordRequired)
+                assertNull(h.vm.state.value.operation)
+                assertTrue(h.events.none { it is UiEvent.Extracted || it is UiEvent.ExtractFailed })
+                assertFalse(java.io.File(dir, "aes").exists())
+
+                h.vm.updateArchivePassword("secret")
+                assertFalse(assertIs<Overlay.Archive>(h.vm.state.value.overlay).passwordWrong)
+                h.vm.extractArchive()
+                awaitUntil { h.events.any { it is UiEvent.Extracted } }
+                assertEquals("aes-vm-content", java.io.File(dir, "aes/secret/note.txt").readText())
+                assertNull(h.vm.state.value.overlay)
+                assertNull(h.vm.state.value.operation)
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun encryptedSevenZRequestsPasswordAndRetriesAfterFailure() {
+        val dir = java.nio.file.Files.createTempDirectory("zenkit-7z-vm").toFile()
+        val archive = java.io.File(dir, "bundle.7z")
+        try {
+            ArchiveFixtures.sevenZ(
+                archive,
+                listOf("note.txt" to "seven-vm-content"),
+                password = "pass123",
+            )
+            vmTest { h ->
+                advanceUntilIdle()
+                h.vm.openEntry(FileEntry(archive.absolutePath, archive.name, isDirectory = false))
+                awaitUntil {
+                    val o = h.vm.state.value.overlay
+                    o is Overlay.Archive && !o.loading && o.listing != null
+                }
+                val opened = assertIs<Overlay.Archive>(h.vm.state.value.overlay)
+                assertEquals(com.zenkit.files.domain.ArchiveFormat.SEVEN_Z, opened.listing?.format)
+                assertEquals(listOf("note.txt"), opened.listing?.entries?.map { it.name })
+
+                h.vm.extractArchive()
+                awaitUntil {
+                    val o = h.vm.state.value.overlay
+                    o is Overlay.Archive && !o.extracting && o.passwordRequired
+                }
+                assertNull(h.vm.state.value.operation)
+                assertTrue(h.events.none { it is UiEvent.Extracted || it is UiEvent.ExtractFailed })
+                assertFalse(java.io.File(dir, "bundle").exists())
+
+                h.vm.updateArchivePassword("bad")
+                h.vm.extractArchive()
+                awaitUntil {
+                    val o = h.vm.state.value.overlay
+                    o is Overlay.Archive && !o.extracting && o.passwordWrong
+                }
+                assertFalse(assertIs<Overlay.Archive>(h.vm.state.value.overlay).passwordRequired)
+                assertFalse(java.io.File(dir, "bundle").exists())
+
+                h.vm.updateArchivePassword("pass123")
+                h.vm.extractArchive()
+                awaitUntil { h.events.any { it is UiEvent.Extracted } }
+                val extracted = h.events.filterIsInstance<UiEvent.Extracted>().single()
+                assertEquals(1, extracted.summary.extractedFiles)
+                assertEquals("seven-vm-content", java.io.File(dir, "bundle/note.txt").readText())
+                assertNull(h.vm.state.value.overlay)
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

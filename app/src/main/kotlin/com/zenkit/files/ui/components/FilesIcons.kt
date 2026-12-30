@@ -48,6 +48,7 @@ enum class FilesIconKind {
     Warning,
     Shield,
     Settings,
+    Chart,
 }
 
 @Composable
@@ -439,6 +440,13 @@ fun FilesIcon(
                 drawCircle(tint, 2.6f * scale, pt(9f, 8f))
                 line(4f, 16f, 20f, 16f)
                 drawCircle(tint, 2.6f * scale, pt(15f, 16f))
+            }
+
+            FilesIconKind.Chart -> {
+                line(3.5f, 19.5f, 20.5f, 19.5f)
+                line(6.5f, 19.5f, 6.5f, 12.5f)
+                line(11.2f, 19.5f, 11.2f, 8f)
+                line(16f, 19.5f, 16f, 4.5f)
             }
         }
     }

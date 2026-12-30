@@ -25,6 +25,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zenkit.files.R
 import com.zenkit.files.data.StorageAccess
+import com.zenkit.files.domain.AnalysisListTarget
 import com.zenkit.files.domain.ClipboardMode
 import com.zenkit.files.domain.ErrorKind
 import com.zenkit.files.domain.PreviewSupport
@@ -41,18 +42,21 @@ import com.zenkit.files.ui.components.PreviewDialog
 import com.zenkit.files.ui.components.kind
 import com.zenkit.files.ui.components.labelRes
 
-private enum class ScreenKind { Home, Browser, Category, Search, Trash }
+private enum class ScreenKind { Home, Browser, Category, Analysis, AnalysisList, Search, Trash }
 
 private data class ScreenKey(
     val kind: ScreenKind,
     val category: com.zenkit.files.domain.HomeCategory?,
     val depth: Int,
+    val target: AnalysisListTarget? = null,
 )
 
 private fun Route.screenKey(depth: Int): ScreenKey = when (this) {
     Route.Home -> ScreenKey(ScreenKind.Home, null, depth)
     is Route.Browser -> ScreenKey(ScreenKind.Browser, null, depth)
     is Route.Category -> ScreenKey(ScreenKind.Category, category, depth)
+    Route.Analysis -> ScreenKey(ScreenKind.Analysis, null, depth)
+    is Route.AnalysisList -> ScreenKey(ScreenKind.AnalysisList, null, depth, target)
     Route.Search -> ScreenKey(ScreenKind.Search, null, depth)
     Route.Trash -> ScreenKey(ScreenKind.Trash, null, depth)
 }
@@ -146,7 +150,7 @@ fun FilesApp(
                                 )
                         }
                     },
-                    contentKey = { it.kind to it.category },
+                    contentKey = { Triple(it.kind, it.category, it.target) },
                     label = "routeTransition",
                 ) { key ->
                     when (key.kind) {
@@ -164,6 +168,18 @@ fun FilesApp(
 
                         ScreenKind.Category -> CategoryScreen(
                             category = key.category ?: com.zenkit.files.domain.HomeCategory.entries.first(),
+                            state = state,
+                            snackbarHostState = snackbarHostState,
+                            viewModel = viewModel,
+                        )
+
+                        ScreenKind.Analysis -> StorageAnalysisScreen(
+                            state = state,
+                            snackbarHostState = snackbarHostState,
+                            viewModel = viewModel,
+                        )
+
+                        ScreenKind.AnalysisList -> AnalysisListScreen(
                             state = state,
                             snackbarHostState = snackbarHostState,
                             viewModel = viewModel,
@@ -254,6 +270,8 @@ fun FilesApp(
             overlay = overlay,
             onExtract = viewModel::extractArchive,
             onPickDir = viewModel::openArchiveDestPicker,
+            onPasswordChange = viewModel::updateArchivePassword,
+            onUnlock = viewModel::unlockArchive,
             onDismiss = viewModel::dismissOverlay,
         )
 

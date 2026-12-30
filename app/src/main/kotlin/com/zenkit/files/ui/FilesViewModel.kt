@@ -10,8 +10,10 @@ import com.zenkit.files.data.AppDependencies
 import com.zenkit.files.data.OpenResult
 import com.zenkit.files.data.PreviewContent
 import com.zenkit.files.data.PreviewLoadResult
+import com.zenkit.files.domain.AnalysisListTarget
 import com.zenkit.files.domain.AppearanceSettings
 import com.zenkit.files.domain.ArchiveListing
+import com.zenkit.files.domain.ArchivePasswordException
 import com.zenkit.files.domain.CategoryAnalyzer
 import com.zenkit.files.domain.CategorySummary
 import com.zenkit.files.domain.ClipboardMode
@@ -27,7 +29,6 @@ import com.zenkit.files.domain.FileSearch
 import com.zenkit.files.domain.FileSorter
 import com.zenkit.files.domain.FontScaleOption
 import com.zenkit.files.domain.HomeCategory
-import com.zenkit.files.domain.MimeTypes
 import com.zenkit.files.domain.NameError
 import com.zenkit.files.domain.PathCrumb
 import com.zenkit.files.domain.PathUtils
@@ -38,6 +39,8 @@ import com.zenkit.files.domain.RecentFile
 import com.zenkit.files.domain.RecentFiles
 import com.zenkit.files.domain.SizeInfo
 import com.zenkit.files.domain.SortSpec
+import com.zenkit.files.domain.StorageAnalysis
+import com.zenkit.files.domain.StorageAnalyzer
 import com.zenkit.files.domain.StorageIndex
 import com.zenkit.files.domain.StorageScanner
 import com.zenkit.files.domain.StorageStats
@@ -65,6 +68,8 @@ sealed interface Route {
     data object Home : Route
     data class Browser(val dir: String) : Route
     data class Category(val category: HomeCategory) : Route
+    data object Analysis : Route
+    data class AnalysisList(val target: AnalysisListTarget) : Route
     data object Search : Route
     data object Trash : Route
 }
@@ -96,6 +101,9 @@ sealed interface Overlay {
         val error: ErrorKind? = null,
         val extracting: Boolean = false,
         val destDir: String? = null,
+        val password: String? = null,
+        val passwordRequired: Boolean = false,
+        val passwordWrong: Boolean = false,
     ) : Overlay
 
     data class Compress(
@@ -201,6 +209,16 @@ data class CategoryUiState(
     val scanning: Boolean = false,
 )
 
+data class AnalysisUiState(
+    val analysis: StorageAnalysis? = null,
+    val target: AnalysisListTarget? = null,
+    val listEntries: List<FileEntry> = emptyList(),
+    val loading: Boolean = false,
+    val indexReady: Boolean = false,
+    val truncated: Boolean = false,
+    val scanning: Boolean = false,
+)
+
 data class SearchUiState(
     val query: String = "",
     val results: List<FileEntry> = emptyList(),
@@ -237,6 +255,7 @@ data class FilesUiState(
     val home: HomeUiState = HomeUiState(),
     val browser: BrowserUiState = BrowserUiState(),
     val category: CategoryUiState = CategoryUiState(),
+    val analysis: AnalysisUiState = AnalysisUiState(),
     val search: SearchUiState = SearchUiState(),
     val trash: TrashUiState = TrashUiState(),
     val trashCount: Int = 0,
@@ -356,6 +375,11 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
                 } else {
                     s.category
                 },
+                analysis = when (s.route) {
+                    Route.Analysis -> s.analysis.copy(scanning = true, loading = s.analysis.analysis == null)
+                    is Route.AnalysisList -> s.analysis.copy(scanning = true, loading = s.analysis.listEntries.isEmpty())
+                    else -> s.analysis
+                },
             )
         }
         scanJob = viewModelScope.launch {
@@ -389,6 +413,32 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
             } else {
                 category.copy(scanning = false)
             }
+            val route = s.route
+            val analysis = if (route == Route.Analysis || route is Route.AnalysisList) {
+                val computed = StorageAnalyzer.analyze(root, cache.files)
+                when (route) {
+                    Route.Analysis -> s.analysis.copy(
+                        analysis = computed,
+                        target = null,
+                        listEntries = emptyList(),
+                        loading = false,
+                        indexReady = true,
+                        truncated = cache.truncated,
+                        scanning = false,
+                    )
+                    is Route.AnalysisList -> s.analysis.copy(
+                        analysis = computed,
+                        target = route.target,
+                        listEntries = StorageAnalyzer.entriesFor(root, cache.files, route.target),
+                        loading = false,
+                        indexReady = true,
+                        truncated = cache.truncated,
+                        scanning = false,
+                    )
+                }
+            } else {
+                s.analysis.copy(scanning = false)
+            }
             s.copy(
                 home = s.home.copy(
                     summary = summary,
@@ -398,6 +448,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
                     fileCount = cache.files.size,
                 ),
                 category = newCategory,
+                analysis = analysis,
             )
         }
     }
@@ -412,7 +463,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
         }
         if (FileClassifier.kindOf(entry) == FileKind.APK) {
             installApk(entry)
-        } else if (MimeTypes.isZip(entry.name)) {
+        } else if (ZipArchive.isSupportedName(entry.name)) {
             openArchive(entry)
         } else if (PreviewSupport.kindOf(entry.name) != null) {
             openPreview(entry)
@@ -487,19 +538,90 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
             )
         }
         if (!exists) return
+        loadArchiveListing(entry, password = null, unlockAttempt = false)
+    }
+
+    private fun loadArchiveListing(entry: FileEntry, password: String?, unlockAttempt: Boolean) {
         archiveJob = viewModelScope.launch {
             val result = runCatching {
-                withContext(Dispatchers.IO) { ZipArchive.list(entry.path) }
+                withContext(Dispatchers.IO) { ZipArchive.list(entry.path, password = password) }
             }
             _state.update { s ->
                 val overlay = s.overlay
                 if (overlay !is Overlay.Archive || overlay.entry.path != entry.path) return@update s
                 result.fold(
-                    onSuccess = { s.copy(overlay = overlay.copy(listing = it, loading = false, error = null)) },
-                    onFailure = { s.copy(overlay = overlay.copy(loading = false, error = ErrorKind.IO_ERROR)) },
+                    onSuccess = {
+                        s.copy(
+                            overlay = overlay.copy(
+                                listing = it,
+                                loading = false,
+                                error = null,
+                                password = password,
+                                passwordRequired = false,
+                                passwordWrong = false,
+                            ),
+                        )
+                    },
+                    onFailure = { error ->
+                        if (error is ArchivePasswordException) {
+                            s.copy(
+                                overlay = overlay.copy(
+                                    loading = false,
+                                    error = null,
+                                    passwordRequired = !error.wrong,
+                                    passwordWrong = error.wrong,
+                                ),
+                            )
+                        } else {
+                            s.copy(
+                                overlay = overlay.copy(
+                                    loading = false,
+                                    error = if (unlockAttempt) ErrorKind.IO_ERROR else archiveErrorKind(error),
+                                ),
+                            )
+                        }
+                    },
                 )
             }
         }
+    }
+
+    /** 更新压缩包密码输入，并清除上一次的密码错误提示。 */
+    fun updateArchivePassword(raw: String) {
+        _state.update { s ->
+            val overlay = s.overlay as? Overlay.Archive ?: return@update s
+            if (overlay.password == raw && !overlay.passwordWrong && !overlay.passwordRequired) {
+                s
+            } else {
+                s.copy(
+                    overlay = overlay.copy(
+                        password = raw,
+                        passwordRequired = false,
+                        passwordWrong = false,
+                    ),
+                )
+            }
+        }
+    }
+
+    /** 列表阶段就需要密码（如加密头部的 7z）时，用输入的密码重新读取列表。 */
+    fun unlockArchive() {
+        val overlay = _state.value.overlay as? Overlay.Archive ?: return
+        if (overlay.loading || overlay.extracting) return
+        if (archiveJob?.isActive == true) return
+        val password = overlay.password?.takeIf { it.isNotEmpty() }
+        if (password == null) {
+            _state.update { s ->
+                val o = s.overlay as? Overlay.Archive ?: return@update s
+                s.copy(overlay = o.copy(passwordRequired = true, passwordWrong = false))
+            }
+            return
+        }
+        _state.update { s ->
+            val o = s.overlay as? Overlay.Archive ?: return@update s
+            s.copy(overlay = o.copy(loading = true, error = null, passwordWrong = false))
+        }
+        loadArchiveListing(overlay.entry, password = password, unlockAttempt = true)
     }
 
     fun extractArchive() {
@@ -543,19 +665,46 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
             val folderName = PathUtils.uniqueName(baseName, isDirectory = true, existing = existing)
             val dest = File(parent, folderName)
             var failureKind: ErrorKind? = null
+            var passwordError: ArchivePasswordException? = null
             val summary = try {
                 withContext(Dispatchers.IO) {
-                    ZipArchive.extract(entry.path, dest.absolutePath) { done, total, name ->
+                    ZipArchive.extract(
+                        archivePath = entry.path,
+                        destDir = dest.absolutePath,
+                        password = overlay.password?.takeIf { it.isNotEmpty() },
+                    ) { done, total, name ->
                         updateArchiveProgress(done, total, name)
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
+            } catch (e: ArchivePasswordException) {
+                passwordError = e
+                null
             } catch (e: Exception) {
                 failureKind = archiveErrorKind(e)
                 null
             }
             if (summary == null) dest.deleteRecursively()
+            if (passwordError != null) {
+                val error = passwordError
+                _state.update { s ->
+                    val o = s.overlay
+                    if (o is Overlay.Archive && o.entry.path == entry.path) {
+                        s.copy(
+                            operation = null,
+                            overlay = o.copy(
+                                extracting = false,
+                                passwordRequired = !error.wrong,
+                                passwordWrong = error.wrong,
+                            ),
+                        )
+                    } else {
+                        s.copy(operation = null, overlay = if (s.overlay is Overlay.Archive) null else s.overlay)
+                    }
+                }
+                return@launch
+            }
             _state.update { s ->
                 s.copy(
                     operation = null,
@@ -982,6 +1131,29 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
 
     fun openCategory(category: HomeCategory) = navigate(Route.Category(category))
 
+    fun openAnalysis() = navigate(Route.Analysis)
+
+    fun openAnalysisKind(kind: FileKind) = navigate(Route.AnalysisList(AnalysisListTarget.Kind(kind)))
+
+    fun openLargeFiles() = navigate(Route.AnalysisList(AnalysisListTarget.Large))
+
+    fun openAnalysisFolder(path: String, isRoot: Boolean) {
+        if (isRoot) openRoot() else openDirectory(path)
+    }
+
+    fun locateAnalysisEntry(entry: FileEntry) {
+        if (entry.isDirectory) {
+            openDirectory(entry.path)
+        } else {
+            val parent = PathUtils.parent(entry.path) ?: container.storageRoot
+            openDirectory(parent)
+        }
+    }
+
+    fun refreshAnalysis() {
+        ensureIndex(force = true)
+    }
+
     fun openSearch() = navigate(Route.Search)
 
     fun openDirectory(dir: String) = navigate(Route.Browser(PathUtils.normalize(dir)))
@@ -1027,6 +1199,8 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
             }
             is Route.Browser -> loadBrowser(route.dir)
             is Route.Category -> loadCategory(route.category)
+            Route.Analysis -> loadAnalysis()
+            is Route.AnalysisList -> loadAnalysisList(route.target)
             Route.Search -> resetSearch()
             Route.Trash -> loadTrash()
         }
@@ -1144,6 +1318,48 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
         ensureIndex(force = true)
     }
 
+    // ---------- 存储分析 ----------
+
+    private fun loadAnalysis() {
+        val cache = indexCache
+        val fresh = indexValid && !indexStale && cache != null
+        val root = container.storageRoot
+        _state.update { s ->
+            s.copy(
+                analysis = AnalysisUiState(
+                    analysis = cache?.let { StorageAnalyzer.analyze(root, it.files) } ?: s.analysis.analysis,
+                    target = null,
+                    listEntries = emptyList(),
+                    loading = cache == null,
+                    indexReady = cache != null,
+                    truncated = cache?.truncated ?: false,
+                    scanning = !fresh,
+                ),
+            )
+        }
+        if (!fresh) ensureIndex()
+    }
+
+    private fun loadAnalysisList(target: AnalysisListTarget) {
+        val cache = indexCache
+        val fresh = indexValid && !indexStale && cache != null
+        val root = container.storageRoot
+        _state.update { s ->
+            s.copy(
+                analysis = AnalysisUiState(
+                    analysis = cache?.let { StorageAnalyzer.analyze(root, it.files) } ?: s.analysis.analysis,
+                    target = target,
+                    listEntries = cache?.let { StorageAnalyzer.entriesFor(root, it.files, target) } ?: emptyList(),
+                    loading = cache == null,
+                    indexReady = cache != null,
+                    truncated = cache?.truncated ?: false,
+                    scanning = !fresh,
+                ),
+            )
+        }
+        if (!fresh) ensureIndex()
+    }
+
     // ---------- 搜索 ----------
 
     private fun resetSearch() {
@@ -1221,7 +1437,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
             is Route.Browser -> FileSearch.filter(sortedEntries(s.browser.entries), s.browser.query)
             is Route.Category -> sortedEntries(s.category.entries)
             Route.Search -> sortedEntries(s.search.results)
-            Route.Home, Route.Trash -> emptyList()
+            Route.Home, Route.Trash, Route.Analysis, is Route.AnalysisList -> emptyList()
         }
     }
 
@@ -1750,6 +1966,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
                 }
             }
             Route.Home -> ensureIndex()
+            Route.Analysis, is Route.AnalysisList -> ensureIndex()
             Route.Trash -> loadTrash()
         }
     }

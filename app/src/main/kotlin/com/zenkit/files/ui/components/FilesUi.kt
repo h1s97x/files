@@ -87,6 +87,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -96,6 +98,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.zenkit.files.R
 import com.zenkit.files.data.PreviewContent
+import com.zenkit.files.domain.ArchiveFormat
 import com.zenkit.files.domain.ClipboardMode
 import com.zenkit.files.domain.ClipboardState
 import com.zenkit.files.domain.ErrorKind
@@ -1528,11 +1531,19 @@ fun ArchiveDialog(
     overlay: Overlay.Archive,
     onExtract: () -> Unit,
     onPickDir: () -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onUnlock: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val palette = LocalFilesPalette.current
     val listing = overlay.listing
     val targetDir = overlay.destDir ?: PathUtils.parent(overlay.entry.path).orEmpty()
+    val needsPassword = listing?.encrypted == true || overlay.passwordRequired || overlay.passwordWrong
+    val locked = listing == null && (overlay.passwordRequired || overlay.passwordWrong)
+    val formatLabel = when (listing?.format ?: ArchiveFormat.ZIP) {
+        ArchiveFormat.ZIP -> stringResource(R.string.archive_format_zip)
+        ArchiveFormat.SEVEN_Z -> stringResource(R.string.archive_format_7z)
+    }
     AlertDialog(
         onDismissRequest = { if (!overlay.extracting) onDismiss() },
         title = {
@@ -1567,7 +1578,25 @@ fun ArchiveDialog(
                         color = palette.danger,
                     )
 
-                    listing == null || listing.entries.isEmpty() -> Text(
+                    listing == null && overlay.passwordWrong -> Text(
+                        text = stringResource(R.string.archive_password_wrong),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.danger,
+                    )
+
+                    listing == null && overlay.passwordRequired -> Text(
+                        text = stringResource(R.string.archive_password_required),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.muted,
+                    )
+
+                    listing == null -> Text(
+                        text = stringResource(R.string.archive_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.muted,
+                    )
+
+                    listing.entries.isEmpty() -> Text(
                         text = stringResource(R.string.archive_empty),
                         style = MaterialTheme.typography.bodyMedium,
                         color = palette.muted,
@@ -1579,6 +1608,17 @@ fun ArchiveDialog(
                             .heightIn(max = 320.dp)
                             .verticalScroll(rememberScrollState()),
                     ) {
+                        val meta = if (listing.encrypted) {
+                            "$formatLabel · ${stringResource(R.string.archive_encrypted)}"
+                        } else {
+                            formatLabel
+                        }
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.muted,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
                         listing.entries.forEach { item ->
                             val label = item.name.trimEnd('/').substringAfterLast('/').ifEmpty { item.name }
                             val sub = when {
@@ -1636,6 +1676,53 @@ fun ArchiveDialog(
                         }
                     }
                 }
+                if (!overlay.loading && overlay.error == null && needsPassword) {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = overlay.password.orEmpty(),
+                        onValueChange = onPasswordChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = {
+                            Text(stringResource(R.string.archive_password_label), color = palette.muted)
+                        },
+                        isError = overlay.passwordWrong,
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = FilesShapes.Inner,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { if (locked) onUnlock() else onExtract() },
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = palette.text,
+                            unfocusedTextColor = palette.text,
+                            cursorColor = palette.accent,
+                            focusedBorderColor = palette.accent,
+                            unfocusedBorderColor = palette.hairline,
+                            errorBorderColor = palette.danger,
+                            focusedContainerColor = palette.surfaceAlt,
+                            unfocusedContainerColor = palette.surfaceAlt,
+                            errorContainerColor = palette.surfaceAlt,
+                        ),
+                    )
+                    val passwordMessage = when {
+                        overlay.passwordWrong -> stringResource(R.string.archive_password_wrong)
+                        overlay.passwordRequired -> stringResource(R.string.archive_password_required)
+                        listing?.encrypted == true -> stringResource(R.string.archive_password_hint)
+                        else -> null
+                    }
+                    if (passwordMessage != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = passwordMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (overlay.passwordWrong) palette.danger else palette.muted,
+                        )
+                    }
+                }
                 if (!overlay.loading && overlay.error == null && listing != null) {
                     Spacer(Modifier.height(10.dp))
                     Row(
@@ -1679,6 +1766,15 @@ fun ArchiveDialog(
         },
         confirmButton = {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (locked && !overlay.loading && !overlay.extracting) {
+                    TextButton(
+                        onClick = onUnlock,
+                        colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
+                    ) {
+                        Text(text = stringResource(R.string.archive_unlock), fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
                 if (!overlay.loading && overlay.error == null && listing != null && !overlay.extracting) {
                     TextButton(
                         onClick = onExtract,

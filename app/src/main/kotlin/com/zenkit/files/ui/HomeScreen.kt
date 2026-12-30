@@ -131,6 +131,12 @@ fun HomeScreen(
                         onClick = { viewModel.openRoot() },
                     )
                 }
+                item(span = { GridItemSpan(maxLineSpan) }, key = "analysis") {
+                    AnalysisEntryCard(
+                        onClick = { viewModel.openAnalysis() },
+                        modifier = Modifier.staggeredEntrance(1),
+                    )
+                }
                 if (state.recent.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = "recent") {
                         RecentSection(
@@ -283,6 +289,71 @@ private fun RecentSection(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AnalysisEntryCard(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalFilesPalette.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp)
+            .clip(FilesShapes.Panel)
+            .background(palette.surface)
+            .border(1.dp, palette.hairline, FilesShapes.Panel)
+            .pressClickable(role = Role.Button, pressedScale = 0.97f, haptic = false, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(FilesShapes.Inner)
+                .background(palette.accentSoft),
+            contentAlignment = Alignment.Center,
+        ) {
+            FilesIcon(
+                kind = FilesIconKind.Chart,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = palette.onAccentSoft,
+                strokeWidth = 1.9.dp,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.home_analysis_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = palette.text,
+            )
+            Text(
+                text = stringResource(R.string.home_analysis_subtitle),
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(palette.surfaceHigh.copy(alpha = 0.85f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            FilesIcon(
+                kind = FilesIconKind.ChevronRight,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = palette.muted,
+                strokeWidth = 2.2.dp,
+            )
         }
     }
 }
