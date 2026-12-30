@@ -15,8 +15,6 @@ The format is based on Keep a Changelog.
 - 预览图片手势缩放：图片预览支持双指缩放（1x–5x）与拖拽平移，位移按容器边界钳制；双击在原始比例与 2.5x 之间切换，切换图片自动复位。
 - 单测总数 188 个（18 个测试类）全部通过；`:app:assembleDebug` 与 `:app:ktlintCheck` 通过（离线）。
 
-### Fixed
-
 ### Notes
 
 - 仍不支持 RAR（无宽松许可纯 Java 实现）、头部加密 7z 创建与字节级进度；编号分卷 ZIP 的末卷小于 22 字节时 zip4j 无法读取（已知限制）。

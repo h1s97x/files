@@ -1,7 +1,16 @@
 # TODO — ZenKit Files
 
-> 当前版本：**0.0.3**（versionCode 3）；单测 179 个全部通过（18 个测试类）；debug APK 12,786,059 字节（`app/build/outputs/apk/debug/app-debug.apk`）。
+> 当前版本：**0.0.4**（versionCode 4）；单测 188 个全部通过（18 个测试类）；debug APK 12,803,275 字节（`app/build/outputs/apk/debug/app-debug.apk`）。
 > 最近一次更新：2026-12-31。
+
+## 已完成（0.0.4 本轮）
+
+- [x] 分卷归档浏览与解压：`ZipArchive` 新增 `ArchiveSource` 逻辑源（锚点 `.001` + 连续分卷列表）、`MultiPartInputStream` 顺序流（ZIP / TAR / 压缩流）与 `MultiVolumeChannel` 随机访问通道（7z）；支持编号分卷 `.001` 起（`.zip.001` / `.7z.001` / `.tar.gz.001` 等）与经典 ZIP 分卷 `.z01` + `.zip`（由 `.zNN` 定位同目录 `.zip`）；`FileClassifier` 将分卷识别为压缩包并在归档入口进入解压流程；ViewModel 解压文件夹名去掉分卷序号后缀；gzip 大小取末卷尾部；新增 `ArchiveFixtures.split` / `splitZipClassic` 夹具、4 个 `ArchiveFormatsTest` 与 1 个 ViewModel 用例。已知限制：编号分卷 ZIP 的末卷小于 22 字节时 zip4j 无法读取。
+- [x] 压缩与解压取消：`ZipArchive` 新增 `ArchiveCancelException` 与 `isCancelled` 回调（位于 `onProgress` 之前，尾随 lambda 语义不变），覆盖 ZIP / 7z / TAR / 单文件压缩流的拷贝分块与条目循环，以及普通 ZIP / 加密 ZIP / 7z 写入循环；取消后删除未完成文件与 `.part` 临时产物；`FilesViewModel` 新增 `cancelOperation()` 与 `ExtractCancelled` / `CompressCancelled` 事件，进度对话框对非删除操作显示「取消」；新增 2 个 `ArchiveFormatsTest` 与 2 个 ViewModel 用例。
+- [x] 预览图片手势缩放：`PreviewImageBody` 支持双指缩放（1x–5x）、拖拽平移并按容器边界钳制位移，双击在原始比例与 2.5x 间切换，切换图片自动复位。
+- [x] 构建与单测：`:app:testDebugUnitTest` 188 通过 / 0 失败（18 个测试类），`:app:assembleDebug` 成功，`:app:ktlintCheck` 0 告警；APK 12,803,275 字节；三项在 `--offline` 下通过。
+- [x] 文档同步：README / CHANGELOG / TODO / `docs/DEVICE_VERIFICATION.md` 第 20、21、22 节 / `docs/ENGINEERING.md`；版本号 0.0.3 → 0.0.4（versionCode 3 → 4）。
+- 说明：RAR（UnRAR 许可非宽松）、头部加密 7z 创建（commons-compress 不支持）、字节级进度、SD 卡 / U 盘与 Compose UI 插桩测试仍受依赖 / 设备 / 离线缓存限制未落地。
 
 ## 已完成（0.0.3 本轮）
 
@@ -115,14 +124,23 @@
 - [ ] EXIF 方向预览：方向 3 / 6 / 8 竖拍照片正确显示，镜像方向（如可准备）、无 EXIF 不受影响、超大图不 OOM。
 - [ ] 深色模式与横竖屏下新增格式标注、格式胶囊、密码输入框布局正常。
 
+## 本轮（分卷归档 / 取消操作 / 预览缩放）需真机验证
+
+> 逐条步骤见 [`docs/DEVICE_VERIFICATION.md`](docs/DEVICE_VERIFICATION.md) 第 20、21、22 节。
+
+- [ ] 编号分卷 ZIP / 7z / tar.gz 与单文件 gz：把全部 `.001`、`.002`… 放在同目录，点击 `.001` 可浏览条目并解压；缺卷或损坏卷给出失败提示且无残留。
+- [ ] 经典 ZIP 分卷（`.z01` + `.zip`）：点击 `.z01` 或 `.zip` 均可浏览并解压，内容完整。
+- [ ] 压缩 / 解压取消：进度对话框点「取消」后停止、清理未完成文件与 `.part`，分别提示「已取消压缩 / 已取消解压」；删除操作仍不显示取消按钮。
+- [ ] 图片预览手势：双指缩放 1x–5x、放大后拖拽不越界、双击放大 / 复位、切换图片复位、横竖屏旋转后不越界；不干扰返回键关闭预览。
+
 ## 已知限制
 
 - 访问方式为 `MANAGE_EXTERNAL_STORAGE` 直接访问共享存储（非 SAF），上架需说明用途。
-- 单测覆盖 `domain/`、`data/LocalFileSystem` 与 `FilesViewModel` 状态机（179 个），无 Compose UI 自动化测试。
+- 单测覆盖 `domain/`、`data/LocalFileSystem` 与 `FilesViewModel` 状态机（188 个），无 Compose UI 自动化测试。
 - 全盘索引为内存扫描：最多 30,000 个文件、搜索最多返回 200 条，超出截断提示；跳过隐藏目录与根目录 `Android`。
 - 分类为扩展名启发式；下载分类包含 `Download` / `Downloads` 内所有文件（可能与安装包等重复计数）。
 - 回收站仅保留 7 天 / 200 条（应用私有目录），卸载或清除数据即丢失；重命名撤销仅在 Snackbar 展示期间可用（浏览页原位置被占用或源条目丢失时失败；回收站内仅校验清单内重名，恢复时按新名称自动改名）；无跨存储（SD 卡 / U 盘）。
-- 压缩包：支持 ZIP / ZIP64 与加密 ZIP（AES / ZipCrypto）、7z（含内容加密）、TAR / tar.gz / tar.bz2 / tar.xz 与单文件 gz / bz2 / xz 浏览解压；可创建 ZIP（可选 AES-256 密码）与 7z（可选内容加密密码）；不支持 RAR（无宽松许可纯 Java 实现）/ 分卷包与头部加密 7z 创建（未用真实头部加密 7z 样本单测覆盖）；bz2 / xz 单文件包列表需完整解压统计大小；压缩进度按条目数推进且不支持中途取消。
+- 压缩包：支持 ZIP / ZIP64 与加密 ZIP（AES / ZipCrypto）、7z（含内容加密）、TAR / tar.gz / tar.bz2 / tar.xz 与单文件 gz / bz2 / xz 浏览解压；支持编号分卷（`.001` 起连续分卷）与经典 ZIP 分卷（`.z01` + `.zip`），编号分卷 ZIP 末卷小于 22 字节时无法读取；可创建 ZIP（可选 AES-256 密码）与 7z（可选内容加密密码）；不支持 RAR（无宽松许可纯 Java 实现）与头部加密 7z 创建（未用真实头部加密 7z 样本单测覆盖）；bz2 / xz 单文件包列表需完整解压统计大小；压缩 / 解压进度按条目数推进，取消在分块边界生效，无字节级进度。
 - 存储分析基于全盘内存索引（最多 30,000 文件），统计不含文件夹本身大小，文件数为常规文件数，超出索引上限时统计不完整。
 
 ## 后续版本候选
@@ -130,5 +148,5 @@
 - [ ] SD 卡 / U 盘跨存储操作（需真机实测与多存储卷权限，暂无法纯代码完成）
 - [ ] Compose UI 测试（离线缓存缺少 Robolectric 的 `android-all` 运行时，已缓存的 `ui-test` 1.13.0 与项目 Compose 1.7.8 不匹配，暂无法离线跑通）
 - [ ] 第三方应用打开 / APK 安装的真机实测（打开器结果分支已有 ViewModel 单测兜底）
-- [ ] 预览图片手势缩放（EXIF 方向纠正已在 0.0.3 完成）
-- [ ] ZIP / 7z 压缩中途取消与字节级进度、RAR / 分卷包支持（RAR 无宽松许可纯 Java 实现，分卷需额外评估）、头部加密 7z 创建
+- [ ] 压缩 / 解压字节级进度、RAR 支持（无宽松许可纯 Java 实现）、头部加密 7z 创建
+- [ ] 预览图片旋转 / 滑动切换相邻图片
