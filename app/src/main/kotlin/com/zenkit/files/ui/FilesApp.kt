@@ -27,6 +27,7 @@ import com.zenkit.files.R
 import com.zenkit.files.data.StorageAccess
 import com.zenkit.files.domain.ClipboardMode
 import com.zenkit.files.domain.ErrorKind
+import com.zenkit.files.domain.PreviewSupport
 import com.zenkit.files.ui.components.AppearanceDialog
 import com.zenkit.files.ui.components.ArchiveDialog
 import com.zenkit.files.ui.components.ClearTrashDialog
@@ -34,6 +35,7 @@ import com.zenkit.files.ui.components.DeleteConfirmDialog
 import com.zenkit.files.ui.components.DetailsDialog
 import com.zenkit.files.ui.components.NameInputDialog
 import com.zenkit.files.ui.components.OperationDialog
+import com.zenkit.files.ui.components.PreviewDialog
 import com.zenkit.files.ui.components.kind
 import com.zenkit.files.ui.components.labelRes
 
@@ -214,9 +216,11 @@ fun FilesApp(
                     viewModel.openEntryFromDetails(overlay.entry)
                 }
             },
-            openLabel = when (overlay.entry.kind()) {
-                com.zenkit.files.domain.FileKind.APK -> stringResource(R.string.details_install)
-                com.zenkit.files.domain.FileKind.ARCHIVE -> stringResource(R.string.details_open_archive)
+            openLabel = when {
+                overlay.entry.isDirectory -> null
+                overlay.entry.kind() == com.zenkit.files.domain.FileKind.APK -> stringResource(R.string.details_install)
+                overlay.entry.kind() == com.zenkit.files.domain.FileKind.ARCHIVE -> stringResource(R.string.details_open_archive)
+                PreviewSupport.isPreviewable(overlay.entry.name) -> stringResource(R.string.details_preview)
                 else -> stringResource(R.string.details_open_with)
             },
         )
@@ -238,6 +242,12 @@ fun FilesApp(
         is Overlay.ClearTrashConfirm -> ClearTrashDialog(
             count = overlay.count,
             onConfirm = viewModel::confirmClearTrash,
+            onDismiss = viewModel::dismissOverlay,
+        )
+
+        is Overlay.Preview -> PreviewDialog(
+            overlay = overlay,
+            onOpenExternal = viewModel::openPreviewExternally,
             onDismiss = viewModel::dismissOverlay,
         )
 

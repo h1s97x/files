@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -22,11 +23,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -35,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -66,8 +71,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -85,7 +92,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.zenkit.files.R
+import com.zenkit.files.data.PreviewContent
 import com.zenkit.files.domain.ClipboardMode
 import com.zenkit.files.domain.ClipboardState
 import com.zenkit.files.domain.ErrorKind
@@ -98,6 +108,8 @@ import com.zenkit.files.domain.FontScaleOption
 import com.zenkit.files.domain.HomeCategory
 import com.zenkit.files.domain.NameError
 import com.zenkit.files.domain.PathUtils
+import com.zenkit.files.domain.PreviewError
+import com.zenkit.files.domain.PreviewSupport
 import com.zenkit.files.domain.SortField
 import com.zenkit.files.domain.SortOrder
 import com.zenkit.files.domain.SortSpec
@@ -127,6 +139,17 @@ fun ErrorKind.labelRes(): Int = when (this) {
     ErrorKind.NO_SPACE -> R.string.error_no_space
     ErrorKind.CANCELLED -> R.string.error_cancelled
     ErrorKind.IO_ERROR -> R.string.error_io
+}
+
+@StringRes
+fun PreviewError.labelRes(): Int = when (this) {
+    PreviewError.NOT_FOUND -> R.string.error_not_found
+    PreviewError.PERMISSION_DENIED -> R.string.error_permission_denied
+    PreviewError.TOO_LARGE -> R.string.preview_error_too_large
+    PreviewError.UNSUPPORTED -> R.string.preview_error_unsupported
+    PreviewError.BINARY -> R.string.preview_error_binary
+    PreviewError.DECODE_FAILED -> R.string.preview_error_decode_failed
+    PreviewError.IO_ERROR -> R.string.error_io
 }
 
 @StringRes
@@ -1649,6 +1672,209 @@ fun ArchiveDialog(
         titleContentColor = palette.text,
         textContentColor = palette.body,
     )
+}
+
+// ---------- 内置预览 ----------
+
+@Composable
+fun PreviewDialog(
+    overlay: Overlay.Preview,
+    onOpenExternal: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalFilesPalette.current
+    val entry = overlay.entry
+    val content = overlay.content
+    val subtitle = when {
+        overlay.loading -> stringResource(R.string.preview_loading_short)
+        overlay.error != null -> stringResource(overlay.error.labelRes())
+        content is PreviewContent.Text -> if (content.truncated) {
+            stringResource(
+                R.string.preview_text_meta_truncated,
+                content.encoding,
+                FileSizeFormat.format(PreviewSupport.MAX_TEXT_BYTES.toLong()),
+            )
+        } else {
+            stringResource(R.string.preview_text_meta, content.encoding)
+        }
+        content is PreviewContent.Image -> stringResource(R.string.preview_image_meta, content.width, content.height)
+        else -> ""
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = palette.background,
+            contentColor = palette.text,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HeaderIconButton(
+                        icon = FilesIconKind.Close,
+                        contentDescription = stringResource(R.string.details_close),
+                        onClick = onDismiss,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = entry.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (subtitle.isNotEmpty()) {
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(
+                        onClick = onOpenExternal,
+                        colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.preview_open_external),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    when {
+                        overlay.loading -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(28.dp),
+                                color = palette.accent,
+                                strokeWidth = 3.dp,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = stringResource(R.string.preview_loading),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.muted,
+                            )
+                        }
+
+                        overlay.error != null -> EmptyState(
+                            title = stringResource(overlay.error.labelRes()),
+                            description = stringResource(R.string.preview_error_desc),
+                            icon = FilesIconKind.Warning,
+                        )
+
+                        content is PreviewContent.Text -> PreviewTextBody(content)
+
+                        content is PreviewContent.Image -> PreviewImageBody(content, entry.name)
+
+                        else -> EmptyState(
+                            title = stringResource(R.string.preview_error_decode_failed),
+                            description = stringResource(R.string.preview_error_desc),
+                            icon = FilesIconKind.Warning,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewTextBody(content: PreviewContent.Text) {
+    val palette = LocalFilesPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(FilesShapes.Panel)
+            .background(palette.surface)
+            .border(1.dp, palette.hairline, FilesShapes.Panel),
+    ) {
+        if (content.truncated) {
+            Text(
+                text = stringResource(
+                    R.string.preview_truncated,
+                    FileSizeFormat.format(PreviewSupport.MAX_TEXT_BYTES.toLong()),
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.onAccentSoft,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.accentSoft)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
+        SelectionContainer(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Text(
+                text = content.text,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                ),
+                color = palette.text,
+                modifier = Modifier.padding(14.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PreviewImageBody(content: PreviewContent.Image, name: String) {
+    val palette = LocalFilesPalette.current
+    val bitmap = content.bitmap
+    if (bitmap == null) {
+        EmptyState(
+            title = stringResource(R.string.preview_error_decode_failed),
+            description = stringResource(R.string.preview_error_desc),
+            icon = FilesIconKind.Warning,
+        )
+        return
+    }
+    val image = remember(bitmap) { bitmap.asImageBitmap() }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(FilesShapes.Panel)
+            .background(palette.surfaceAlt)
+            .border(1.dp, palette.hairline, FilesShapes.Panel),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            bitmap = image,
+            contentDescription = name,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(8.dp),
+            contentScale = ContentScale.Fit,
+        )
+    }
 }
 
 // ---------- 排序文案 ----------

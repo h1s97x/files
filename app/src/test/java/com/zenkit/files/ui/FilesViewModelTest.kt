@@ -4,6 +4,9 @@ import com.zenkit.files.data.AppDependencies
 import com.zenkit.files.data.AppearanceStore
 import com.zenkit.files.data.FileOpener
 import com.zenkit.files.data.OpenResult
+import com.zenkit.files.data.PreviewContent
+import com.zenkit.files.data.PreviewLoadResult
+import com.zenkit.files.data.PreviewLoader
 import com.zenkit.files.data.RecentFilesStore
 import com.zenkit.files.domain.AppearanceSettings
 import com.zenkit.files.domain.ClipboardMode
@@ -15,6 +18,8 @@ import com.zenkit.files.domain.FileSystem
 import com.zenkit.files.domain.FontScaleOption
 import com.zenkit.files.domain.HomeCategory
 import com.zenkit.files.domain.NameError
+import com.zenkit.files.domain.PreviewError
+import com.zenkit.files.domain.PreviewKind
 import com.zenkit.files.domain.RecentFile
 import com.zenkit.files.domain.SizeInfo
 import com.zenkit.files.domain.SortField
@@ -79,6 +84,17 @@ class FilesViewModelTest {
         override fun installApk(entry: FileEntry): OpenResult = result
     }
 
+    private class FakePreviewLoader : PreviewLoader {
+        var handler: suspend (FileEntry) -> PreviewLoadResult = {
+            PreviewLoadResult.Loaded(PreviewContent.Text("hello", "UTF-8", false))
+        }
+        val requests = ArrayList<FileEntry>()
+        override suspend fun load(entry: FileEntry): PreviewLoadResult {
+            requests += entry
+            return handler(entry)
+        }
+    }
+
     private class SlowListFileSystem(private val delegate: FakeFileSystem) : FileSystem by delegate {
         var rootListCalls = 0
         override suspend fun list(directory: String): List<FileEntry> {
@@ -125,6 +141,7 @@ class FilesViewModelTest {
         override val fileManager: FileManager = FileManager(fileSystem)
         override val scanner: StorageScanner = StorageScanner(fileSystem)
         override val opener: FakeOpener = FakeOpener()
+        override val previewLoader: FakePreviewLoader = FakePreviewLoader()
         override val appearanceStore: MemAppearanceStore = MemAppearanceStore()
         override val recentFilesStore: MemRecentStore = MemRecentStore()
         override val trashManager: TrashManager = TrashManager(fileSystem, "/app/trash", MemTrashStore()) { 1000L }
@@ -427,13 +444,14 @@ class FilesViewModelTest {
             h.vm.dismissOverlay()
             assertNull(h.vm.state.value.overlay)
 
-            val doc = FileEntry("/storage/a.txt", "a.txt", isDirectory = false, size = 1L)
+            h.fs.file("/storage/doc.pdf")
+            val doc = FileEntry("/storage/doc.pdf", "doc.pdf", isDirectory = false, size = 1L)
             h.vm.showDetails(doc)
             advanceUntilIdle()
             h.vm.openEntryFromDetails(doc)
             advanceUntilIdle()
             assertNull(h.vm.state.value.overlay)
-            assertEquals("/storage/a.txt", h.vm.state.value.recent.firstOrNull()?.path)
+            assertEquals("/storage/doc.pdf", h.vm.state.value.recent.firstOrNull()?.path)
         } finally {
             zip.delete()
         }
@@ -682,7 +700,8 @@ class FilesViewModelTest {
         advanceUntilIdle()
         h.vm.openRoot()
         advanceUntilIdle()
-        val doc = assertNotNull(h.fs.entry("/storage/a.txt"))
+        h.fs.file("/storage/doc.pdf")
+        val doc = assertNotNull(h.fs.entry("/storage/doc.pdf"))
 
         h.deps.opener.result = OpenResult.NoHandler
         h.vm.openEntry(doc)
@@ -695,8 +714,8 @@ class FilesViewModelTest {
 
         h.deps.opener.result = OpenResult.Opened
         h.vm.openEntry(doc)
-        assertEquals("/storage/a.txt", h.vm.state.value.recent.firstOrNull()?.path)
-        assertEquals(listOf("/storage/a.txt"), h.deps.recentFilesStore.items.map { it.path })
+        assertEquals("/storage/doc.pdf", h.vm.state.value.recent.firstOrNull()?.path)
+        assertEquals(listOf("/storage/doc.pdf"), h.deps.recentFilesStore.items.map { it.path })
 
         // APK 安装授权跳转同样记录最近打开
         h.fs.file("/storage/app.apk")
@@ -781,6 +800,113 @@ class FilesViewModelTest {
         h.vm.confirmClearTrash()
         advanceUntilIdle()
         assertTrue(h.events.none { it is UiEvent.TrashCleared })
+    }
+
+    @Test
+    fun openEntryPreviewsTextRecordsRecentAndHandlesFailure() = vmTest { h ->
+        advanceUntilIdle()
+        h.vm.openRoot()
+        advanceUntilIdle()
+        val entry = assertNotNull(h.fs.entry("/storage/a.txt"))
+
+        h.vm.openEntry(entry)
+        awaitUntil {
+            val overlay = h.vm.state.value.overlay
+            overlay is Overlay.Preview && !overlay.loading && overlay.content != null && overlay.error == null
+        }
+        val overlay = assertIs<Overlay.Preview>(h.vm.state.value.overlay)
+        assertEquals("/storage/a.txt", overlay.entry.path)
+        assertEquals(PreviewKind.TEXT, overlay.kind)
+        val content = assertIs<PreviewContent.Text>(overlay.content)
+        assertEquals("hello", content.text)
+        assertEquals("UTF-8", content.encoding)
+        assertEquals(listOf("/storage/a.txt"), h.deps.previewLoader.requests.map { it.path })
+        assertEquals("/storage/a.txt", h.vm.state.value.recent.firstOrNull()?.path)
+
+        // 详情里的「预览」入口同样走内置预览
+        h.vm.showDetails(entry)
+        advanceUntilIdle()
+        h.vm.openEntryFromDetails(entry)
+        awaitUntil {
+            val current = h.vm.state.value.overlay
+            current is Overlay.Preview && !current.loading && current.content != null
+        }
+        h.vm.dismissOverlay()
+        assertNull(h.vm.state.value.overlay)
+
+        // 解码失败展示错误态，不新增最近记录
+        h.deps.previewLoader.handler = { PreviewLoadResult.Failed(PreviewError.BINARY) }
+        h.fs.file("/storage/bin.txt")
+        h.vm.openEntry(assertNotNull(h.fs.entry("/storage/bin.txt")))
+        awaitUntil {
+            val current = h.vm.state.value.overlay
+            current is Overlay.Preview && !current.loading && current.error != null
+        }
+        val failed = assertIs<Overlay.Preview>(h.vm.state.value.overlay)
+        assertEquals(PreviewError.BINARY, failed.error)
+        assertNull(failed.content)
+        assertEquals("/storage/a.txt", h.vm.state.value.recent.firstOrNull()?.path)
+
+        // 加载器抛异常时映射为 IO_ERROR
+        h.deps.previewLoader.handler = { error("boom") }
+        h.fs.file("/storage/err.txt")
+        h.vm.openEntry(assertNotNull(h.fs.entry("/storage/err.txt")))
+        awaitUntil {
+            val current = h.vm.state.value.overlay
+            current is Overlay.Preview && !current.loading && current.error == PreviewError.IO_ERROR
+        }
+        h.vm.dismissOverlay()
+        assertNull(h.vm.state.value.overlay)
+    }
+
+    @Test
+    fun openEntryPreviewsImageAndSupportsExternalFallback() = vmTest { h ->
+        advanceUntilIdle()
+        h.vm.openRoot()
+        advanceUntilIdle()
+        h.fs.file("/storage/photo.png")
+        h.deps.previewLoader.handler = {
+            PreviewLoadResult.Loaded(PreviewContent.Image(bitmap = null, width = 10, height = 20))
+        }
+        h.vm.openEntry(assertNotNull(h.fs.entry("/storage/photo.png")))
+        awaitUntil {
+            val overlay = h.vm.state.value.overlay
+            overlay is Overlay.Preview && !overlay.loading && overlay.content != null
+        }
+        val overlay = assertIs<Overlay.Preview>(h.vm.state.value.overlay)
+        assertEquals(PreviewKind.IMAGE, overlay.kind)
+        val image = assertIs<PreviewContent.Image>(overlay.content)
+        assertEquals(10, image.width)
+        assertEquals(20, image.height)
+
+        h.deps.opener.result = OpenResult.NoHandler
+        h.vm.openPreviewExternally()
+        assertNull(h.vm.state.value.overlay)
+        assertTrue(h.events.contains(UiEvent.NoHandler))
+        assertEquals(listOf("/storage/photo.png"), h.deps.previewLoader.requests.map { it.path })
+    }
+
+    @Test
+    fun previewMissingFileAndUnsupportedEntryAreHandled() = vmTest { h ->
+        advanceUntilIdle()
+        val missing = FileEntry("/storage/missing.txt", "missing.txt", isDirectory = false)
+        h.vm.openPreview(missing)
+        awaitUntil {
+            val overlay = h.vm.state.value.overlay
+            overlay is Overlay.Preview && !overlay.loading
+        }
+        val overlay = assertIs<Overlay.Preview>(h.vm.state.value.overlay)
+        assertEquals(PreviewError.NOT_FOUND, overlay.error)
+        assertTrue(h.deps.previewLoader.requests.isEmpty())
+        h.vm.dismissOverlay()
+        assertNull(h.vm.state.value.overlay)
+
+        // 不可预览类型走系统打开，不产生预览弹窗
+        h.fs.file("/storage/doc.pdf")
+        h.deps.opener.result = OpenResult.Opened
+        h.vm.openPreview(assertNotNull(h.fs.entry("/storage/doc.pdf")))
+        assertNull(h.vm.state.value.overlay)
+        assertEquals("/storage/doc.pdf", h.vm.state.value.recent.firstOrNull()?.path)
     }
 
     @Test

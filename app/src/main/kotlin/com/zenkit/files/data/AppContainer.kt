@@ -14,6 +14,7 @@ interface AppDependencies {
     val fileManager: FileManager
     val scanner: StorageScanner
     val opener: FileOpener
+    val previewLoader: PreviewLoader
     val appearanceStore: AppearanceStore
     val recentFilesStore: RecentFilesStore
     val trashManager: TrashManager
@@ -29,6 +30,7 @@ class AppContainer(context: Context) : AppDependencies {
     override val fileManager: FileManager = FileManager(fileSystem)
     override val scanner: StorageScanner = StorageScanner(fileSystem)
     override val opener: FileOpener = AndroidFileOpener(appContext)
+    override val previewLoader: PreviewLoader = AndroidPreviewLoader()
     override val appearanceStore: AppearanceStore = SharedPreferencesAppearanceStore(appContext)
     override val recentFilesStore: RecentFilesStore = SharedPreferencesRecentFilesStore(appContext)
     override val trashManager: TrashManager = TrashManager(

@@ -8,6 +8,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.zenkit.files.data.AppContainer
 import com.zenkit.files.data.AppDependencies
 import com.zenkit.files.data.OpenResult
+import com.zenkit.files.data.PreviewContent
+import com.zenkit.files.data.PreviewLoadResult
 import com.zenkit.files.domain.AppearanceSettings
 import com.zenkit.files.domain.ArchiveListing
 import com.zenkit.files.domain.CategoryAnalyzer
@@ -28,6 +30,9 @@ import com.zenkit.files.domain.MimeTypes
 import com.zenkit.files.domain.NameError
 import com.zenkit.files.domain.PathCrumb
 import com.zenkit.files.domain.PathUtils
+import com.zenkit.files.domain.PreviewError
+import com.zenkit.files.domain.PreviewKind
+import com.zenkit.files.domain.PreviewSupport
 import com.zenkit.files.domain.RecentFile
 import com.zenkit.files.domain.RecentFiles
 import com.zenkit.files.domain.SizeInfo
@@ -91,6 +96,14 @@ sealed interface Overlay {
     ) : Overlay
 
     data class ClearTrashConfirm(val count: Int) : Overlay
+
+    data class Preview(
+        val entry: FileEntry,
+        val kind: PreviewKind,
+        val content: PreviewContent? = null,
+        val loading: Boolean = true,
+        val error: PreviewError? = null,
+    ) : Overlay
 }
 
 sealed interface UiEvent {
@@ -230,6 +243,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
     private var operationJob: Job? = null
     private var detailsJob: Job? = null
     private var archiveJob: Job? = null
+    private var previewJob: Job? = null
     private var trashJob: Job? = null
 
     @Volatile
@@ -363,9 +377,56 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
             installApk(entry)
         } else if (MimeTypes.isZip(entry.name)) {
             openArchive(entry)
+        } else if (PreviewSupport.kindOf(entry.name) != null) {
+            openPreview(entry)
         } else {
             openWith(entry)
         }
+    }
+
+    // ---------- 内置预览 ----------
+
+    fun openPreview(entry: FileEntry) {
+        val kind = PreviewSupport.kindOf(entry.name) ?: run {
+            openWith(entry)
+            return
+        }
+        previewJob?.cancel()
+        _state.update {
+            it.copy(overlay = Overlay.Preview(entry = entry, kind = kind, loading = true))
+        }
+        previewJob = viewModelScope.launch {
+            val result = try {
+                val stat = container.fileSystem.stat(entry.path)
+                when {
+                    stat == null -> PreviewLoadResult.Failed(PreviewError.NOT_FOUND)
+                    stat.isDirectory -> PreviewLoadResult.Failed(PreviewError.UNSUPPORTED)
+                    else -> container.previewLoader.load(entry)
+                }
+            } catch (_: Exception) {
+                PreviewLoadResult.Failed(PreviewError.IO_ERROR)
+            }
+            _state.update { s ->
+                val overlay = s.overlay
+                if (overlay !is Overlay.Preview || overlay.entry.path != entry.path) return@update s
+                when (result) {
+                    is PreviewLoadResult.Loaded -> s.copy(
+                        overlay = overlay.copy(content = result.content, loading = false, error = null),
+                    )
+                    is PreviewLoadResult.Failed -> s.copy(
+                        overlay = overlay.copy(loading = false, error = result.error),
+                    )
+                }
+            }
+            if (result is PreviewLoadResult.Loaded) recordRecent(entry)
+        }
+    }
+
+    /** 预览弹窗内的「用其他应用打开」：关闭预览后交给系统应用处理。 */
+    fun openPreviewExternally() {
+        val overlay = _state.value.overlay as? Overlay.Preview ?: return
+        dismissOverlay()
+        openWith(overlay.entry)
     }
 
     // ---------- 压缩包查看与解压 ----------
@@ -1073,6 +1134,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
         if (overlay is Overlay.Archive && overlay.extracting) return
         archiveJob?.cancel()
         detailsJob?.cancel()
+        previewJob?.cancel()
         _state.update { it.copy(overlay = null) }
     }
 
