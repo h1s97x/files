@@ -900,6 +900,8 @@ fun OperationDialog(
     val palette = LocalFilesPalette.current
     val title = when (op.kind) {
         OpKind.DELETE -> stringResource(R.string.op_delete)
+        OpKind.COMPRESS -> stringResource(R.string.op_compress)
+        OpKind.EXTRACT -> stringResource(R.string.op_extract)
         OpKind.PASTE -> stringResource(
             if (op.pasteMode == ClipboardMode.CUT) R.string.op_paste_cut else R.string.op_paste_copy,
         )
@@ -1087,6 +1089,7 @@ fun SelectionBar(
     single: Boolean,
     onCopy: () -> Unit,
     onCut: () -> Unit,
+    onCompress: () -> Unit,
     onRename: () -> Unit,
     onDetails: () -> Unit,
     onDelete: () -> Unit,
@@ -1110,6 +1113,7 @@ fun SelectionBar(
         ) {
             SelectionAction(R.string.selection_copy, FilesIconKind.Copy, palette.text, palette.surfaceAlt, onCopy)
             SelectionAction(R.string.selection_cut, FilesIconKind.Cut, palette.text, palette.surfaceAlt, onCut)
+            SelectionAction(R.string.selection_compress, FilesIconKind.Archive, palette.text, palette.surfaceAlt, onCompress)
             AnimatedVisibility(
                 visible = single,
                 enter = fadeIn(tween(durationMillis = 160)) +
@@ -1523,10 +1527,12 @@ fun ClearTrashDialog(
 fun ArchiveDialog(
     overlay: Overlay.Archive,
     onExtract: () -> Unit,
+    onPickDir: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val palette = LocalFilesPalette.current
     val listing = overlay.listing
+    val targetDir = overlay.destDir ?: PathUtils.parent(overlay.entry.path).orEmpty()
     AlertDialog(
         onDismissRequest = { if (!overlay.extracting) onDismiss() },
         title = {
@@ -1630,6 +1636,29 @@ fun ArchiveDialog(
                         }
                     }
                 }
+                if (!overlay.loading && overlay.error == null && listing != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.archive_target_dir, targetDir),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.muted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = onPickDir,
+                            enabled = !overlay.extracting,
+                            colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
+                        ) {
+                            Text(text = stringResource(R.string.archive_pick_dir), fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
                 if (overlay.extracting) {
                     Spacer(Modifier.height(14.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1671,6 +1700,250 @@ fun ArchiveDialog(
         containerColor = palette.surface,
         titleContentColor = palette.text,
         textContentColor = palette.body,
+    )
+}
+
+// ---------- ZIP 压缩与目标目录选择 ----------
+
+@Composable
+fun CompressDialog(
+    overlay: Overlay.Compress,
+    onConfirm: (String) -> Unit,
+    onPickDir: () -> Unit,
+    onDismiss: () -> Unit,
+    onNameChanged: (String) -> Unit,
+) {
+    val palette = LocalFilesPalette.current
+    var text by remember(overlay.entries) { mutableStateOf(overlay.archiveName) }
+    val errorText = nameIssueText(overlay.issue)
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(text = stringResource(R.string.archive_compress_title), style = MaterialTheme.typography.titleMedium)
+        },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = {
+                        if (it.length <= PathUtils.MAX_NAME_LENGTH) {
+                            text = it
+                            onNameChanged(it)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester),
+                    singleLine = true,
+                    placeholder = {
+                        Text(stringResource(R.string.archive_compress_name_hint), color = palette.muted)
+                    },
+                    isError = errorText != null,
+                    shape = FilesShapes.Inner,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onConfirm(text) }),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = palette.text,
+                        unfocusedTextColor = palette.text,
+                        cursorColor = palette.accent,
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.hairline,
+                        errorBorderColor = palette.danger,
+                        focusedContainerColor = palette.surfaceAlt,
+                        unfocusedContainerColor = palette.surfaceAlt,
+                        errorContainerColor = palette.surfaceAlt,
+                    ),
+                )
+                if (errorText != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = errorText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.danger,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.archive_compress_summary, overlay.entries.size),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.archive_target_dir, overlay.targetDir),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.body,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = onPickDir,
+                        colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
+                    ) {
+                        Text(text = stringResource(R.string.archive_pick_dir), fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(text) },
+                colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
+            ) {
+                Text(text = stringResource(R.string.archive_compress_confirm), fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                colors = ButtonDefaults.textButtonColors(contentColor = palette.body),
+            ) {
+                Text(text = stringResource(R.string.dialog_cancel))
+            }
+        },
+        containerColor = palette.surface,
+        titleContentColor = palette.text,
+        textContentColor = palette.body,
+        shape = FilesShapes.Panel,
+    )
+}
+
+@Composable
+fun DirectoryPickerDialog(
+    overlay: Overlay.DirectoryPicker,
+    onUp: () -> Unit,
+    onEnter: (String) -> Unit,
+    onSelect: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalFilesPalette.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.picker_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = onUp,
+                    enabled = overlay.canGoUp && !overlay.loading,
+                    colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
+                ) {
+                    Text(text = stringResource(R.string.picker_up), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = overlay.currentDir,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(10.dp))
+                when {
+                    overlay.loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = palette.accent,
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.picker_loading),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.muted,
+                        )
+                    }
+
+                    overlay.error != null -> Text(
+                        text = stringResource(overlay.error.labelRes()),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.danger,
+                    )
+
+                    overlay.dirs.isEmpty() -> Text(
+                        text = stringResource(R.string.picker_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.muted,
+                    )
+
+                    else -> Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 300.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        overlay.dirs.forEach { dir ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(FilesShapes.Inner)
+                                    .pressClickable(role = Role.Button, pressedScale = 0.98f) {
+                                        onEnter(dir.path)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                FilesIcon(
+                                    kind = FilesIconKind.Folder,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = palette.muted,
+                                    strokeWidth = 1.8.dp,
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = dir.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onSelect,
+                enabled = !overlay.loading && overlay.error == null,
+                colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
+            ) {
+                Text(text = stringResource(R.string.picker_select), fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                colors = ButtonDefaults.textButtonColors(contentColor = palette.body),
+            ) {
+                Text(text = stringResource(R.string.dialog_cancel))
+            }
+        },
+        containerColor = palette.surface,
+        titleContentColor = palette.text,
+        textContentColor = palette.body,
+        shape = FilesShapes.Panel,
     )
 }
 

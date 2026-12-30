@@ -31,8 +31,10 @@ import com.zenkit.files.domain.PreviewSupport
 import com.zenkit.files.ui.components.AppearanceDialog
 import com.zenkit.files.ui.components.ArchiveDialog
 import com.zenkit.files.ui.components.ClearTrashDialog
+import com.zenkit.files.ui.components.CompressDialog
 import com.zenkit.files.ui.components.DeleteConfirmDialog
 import com.zenkit.files.ui.components.DetailsDialog
+import com.zenkit.files.ui.components.DirectoryPickerDialog
 import com.zenkit.files.ui.components.NameInputDialog
 import com.zenkit.files.ui.components.OperationDialog
 import com.zenkit.files.ui.components.PreviewDialog
@@ -251,6 +253,23 @@ fun FilesApp(
         is Overlay.Archive -> ArchiveDialog(
             overlay = overlay,
             onExtract = viewModel::extractArchive,
+            onPickDir = viewModel::openArchiveDestPicker,
+            onDismiss = viewModel::dismissOverlay,
+        )
+
+        is Overlay.Compress -> CompressDialog(
+            overlay = overlay,
+            onConfirm = viewModel::submitName,
+            onPickDir = viewModel::openCompressDestPicker,
+            onDismiss = viewModel::dismissOverlay,
+            onNameChanged = viewModel::updateCompressName,
+        )
+
+        is Overlay.DirectoryPicker -> DirectoryPickerDialog(
+            overlay = overlay,
+            onUp = viewModel::pickerUp,
+            onEnter = viewModel::pickerEnter,
+            onSelect = viewModel::confirmPickerDir,
             onDismiss = viewModel::dismissOverlay,
         )
 
@@ -329,11 +348,20 @@ private fun UiEvent.message(context: Context): String = when (this) {
     is UiEvent.OpenFailed -> context.getString(R.string.event_open_failed, context.getString(kind.labelRes()))
     UiEvent.NoHandler -> context.getString(R.string.event_no_handler)
     UiEvent.InstallPermissionRequired -> context.getString(R.string.event_install_permission)
-    is UiEvent.Extracted -> if (summary.failed > 0 || summary.skippedUnsafe > 0) {
-        context.getString(R.string.event_extracted_partial, summary.extractedFiles, folderName, summary.skippedUnsafe, summary.failed)
-    } else {
-        context.getString(R.string.event_extracted, summary.extractedFiles, folderName)
+    is UiEvent.Extracted -> {
+        val target = folderPath.ifEmpty { folderName }
+        if (summary.failed > 0 || summary.skippedUnsafe > 0) {
+            context.getString(R.string.event_extracted_partial, summary.extractedFiles, target, summary.skippedUnsafe, summary.failed)
+        } else {
+            context.getString(R.string.event_extracted, summary.extractedFiles, target)
+        }
     }
     is UiEvent.ExtractFailed -> context.getString(R.string.event_extract_failed, context.getString(kind.labelRes()))
+    is UiEvent.Compressed -> context.getString(
+        R.string.event_compressed,
+        summary.files,
+        com.zenkit.files.domain.PathUtils.nameOf(archivePath).ifEmpty { archivePath },
+    )
+    is UiEvent.CompressFailed -> context.getString(R.string.event_compress_failed, context.getString(kind.labelRes()))
     is UiEvent.TrashCleared -> context.getString(R.string.event_trash_cleared, count)
 }

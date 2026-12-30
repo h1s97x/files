@@ -159,6 +159,7 @@ fun SearchScreen(
                             single = selected.size == 1,
                             onCopy = { viewModel.copySelection() },
                             onCut = { viewModel.cutSelection() },
+                            onCompress = { viewModel.requestCompressSelected() },
                             onRename = { viewModel.requestRenameSelected() },
                             onDetails = { viewModel.showDetailsSelected() },
                             onDelete = { viewModel.requestDeleteSelected() },

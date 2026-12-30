@@ -94,6 +94,7 @@
     <string name="selection_count">已选 %1$d 项</string>
     <string name="selection_copy">复制</string>
     <string name="selection_cut">剪切</string>
+    <string name="selection_compress">压缩</string>
     <string name="selection_rename">重命名</string>
     <string name="selection_delete">删除</string>
     <string name="selection_details">详情</string>
@@ -168,6 +169,8 @@
     <string name="op_paste_copy">正在复制</string>
     <string name="op_paste_cut">正在移动</string>
     <string name="op_delete">正在删除</string>
+    <string name="op_compress">正在压缩</string>
+    <string name="op_extract">正在解压</string>
     <string name="op_progress_items">%1$d / %2$d</string>
     <string name="op_progress_detail">%1$s / %2$s</string>
     <string name="op_cancel">取消操作</string>
@@ -203,6 +206,8 @@
     <string name="event_extracted">已解压 %1$d 个文件到「%2$s」</string>
     <string name="event_extracted_partial">已解压 %1$d 个文件到「%2$s」，跳过 %3$d 个不安全条目，%4$d 项失败</string>
     <string name="event_extract_failed">解压失败：%1$s</string>
+    <string name="event_compressed">已压缩 %1$d 个文件到「%2$s」</string>
+    <string name="event_compress_failed">压缩失败：%1$s</string>
 
     <!-- 压缩包 -->
     <string name="home_trash_title">回收站</string>
@@ -222,8 +227,19 @@
     <string name="archive_empty">压缩包为空</string>
     <string name="archive_truncated">条目较多，仅显示前 %1$d 项</string>
     <string name="archive_unsafe">不安全路径，解压时跳过</string>
-    <string name="archive_extract">解压到当前目录</string>
+    <string name="archive_extract">开始解压</string>
     <string name="archive_extracting">正在解压…</string>
+    <string name="archive_target_dir">目标目录：%1$s</string>
+    <string name="archive_pick_dir">选择目录</string>
+    <string name="archive_compress_title">压缩为 ZIP</string>
+    <string name="archive_compress_name_hint">压缩包名称</string>
+    <string name="archive_compress_summary">将压缩 %1$d 项</string>
+    <string name="archive_compress_confirm">压缩</string>
+    <string name="picker_title">选择目标目录</string>
+    <string name="picker_up">上一级</string>
+    <string name="picker_select">选择此目录</string>
+    <string name="picker_empty">此目录下没有子文件夹</string>
+    <string name="picker_loading">正在读取目录…</string>
 
     <!-- 内置预览 -->
     <string name="preview_loading">正在加载预览…</string>

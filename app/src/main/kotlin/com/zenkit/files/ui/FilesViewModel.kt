@@ -16,6 +16,7 @@ import com.zenkit.files.domain.CategoryAnalyzer
 import com.zenkit.files.domain.CategorySummary
 import com.zenkit.files.domain.ClipboardMode
 import com.zenkit.files.domain.ClipboardState
+import com.zenkit.files.domain.CompressSummary
 import com.zenkit.files.domain.ErrorKind
 import com.zenkit.files.domain.ExtractSummary
 import com.zenkit.files.domain.FileClassifier
@@ -57,6 +58,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileNotFoundException
 import kotlin.coroutines.coroutineContext
 
 sealed interface Route {
@@ -67,7 +69,7 @@ sealed interface Route {
     data object Trash : Route
 }
 
-enum class OpKind { PASTE, DELETE }
+enum class OpKind { PASTE, DELETE, COMPRESS, EXTRACT }
 
 sealed interface NameIssue {
     data class Invalid(val error: NameError) : NameIssue
@@ -93,6 +95,22 @@ sealed interface Overlay {
         val loading: Boolean = true,
         val error: ErrorKind? = null,
         val extracting: Boolean = false,
+        val destDir: String? = null,
+    ) : Overlay
+
+    data class Compress(
+        val entries: List<FileEntry>,
+        val archiveName: String,
+        val targetDir: String,
+        val issue: NameIssue? = null,
+    ) : Overlay
+
+    data class DirectoryPicker(
+        val currentDir: String,
+        val dirs: List<FileEntry> = emptyList(),
+        val loading: Boolean = false,
+        val error: ErrorKind? = null,
+        val canGoUp: Boolean = false,
     ) : Overlay
 
     data class TrashRename(val item: TrashItem, val issue: NameIssue? = null) : Overlay
@@ -146,8 +164,10 @@ sealed interface UiEvent {
     data class OpenFailed(val kind: ErrorKind) : UiEvent
     data object NoHandler : UiEvent
     data object InstallPermissionRequired : UiEvent
-    data class Extracted(val folderName: String, val summary: ExtractSummary) : UiEvent
+    data class Extracted(val folderName: String, val summary: ExtractSummary, val folderPath: String = "") : UiEvent
     data class ExtractFailed(val kind: ErrorKind) : UiEvent
+    data class Compressed(val archivePath: String, val summary: CompressSummary) : UiEvent
+    data class CompressFailed(val kind: ErrorKind) : UiEvent
     data class TrashCleared(val count: Int) : UiEvent
 }
 
@@ -260,6 +280,8 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
     private var archiveJob: Job? = null
     private var previewJob: Job? = null
     private var trashJob: Job? = null
+    private var pickerJob: Job? = null
+    private var pickerBack: Overlay? = null
 
     @Volatile
     private var cancelOperation = false
@@ -485,19 +507,34 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
         if (overlay.loading || overlay.listing == null || overlay.extracting) return
         if (archiveJob?.isActive == true) return
         val entry = overlay.entry
+        val targetDir = overlay.destDir?.takeIf { it.isNotBlank() } ?: PathUtils.parent(entry.path)
         archiveJob = viewModelScope.launch {
             _state.update { s ->
                 val o = s.overlay
                 if (o is Overlay.Archive && o.entry.path == entry.path) {
-                    s.copy(overlay = o.copy(extracting = true))
+                    s.copy(
+                        overlay = o.copy(extracting = true),
+                        operation = OperationUiState(
+                            kind = OpKind.EXTRACT,
+                            itemIndex = 0,
+                            itemCount = 1,
+                            itemName = entry.name,
+                            fraction = 0f,
+                        ),
+                    )
                 } else {
                     s
                 }
             }
             val archive = File(entry.path)
-            val parent = archive.parentFile
-            if (!archive.exists() || parent == null || !parent.exists()) {
-                _state.update { s -> if (s.overlay is Overlay.Archive) s.copy(overlay = null) else s }
+            val parent = targetDir?.let { File(it) }
+            if (!archive.exists() || parent == null || !parent.isDirectory) {
+                _state.update { s ->
+                    s.copy(
+                        operation = null,
+                        overlay = if (s.overlay is Overlay.Archive) null else s.overlay,
+                    )
+                }
                 _events.tryEmit(UiEvent.ExtractFailed(ErrorKind.NOT_FOUND))
                 return@launch
             }
@@ -505,18 +542,254 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
             val existing = parent.list()?.toList().orEmpty()
             val folderName = PathUtils.uniqueName(baseName, isDirectory = true, existing = existing)
             val dest = File(parent, folderName)
-            val summary = runCatching {
-                withContext(Dispatchers.IO) { ZipArchive.extract(entry.path, dest.absolutePath) }
-            }.getOrNull()
+            var failureKind: ErrorKind? = null
+            val summary = try {
+                withContext(Dispatchers.IO) {
+                    ZipArchive.extract(entry.path, dest.absolutePath) { done, total, name ->
+                        updateArchiveProgress(done, total, name)
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failureKind = archiveErrorKind(e)
+                null
+            }
             if (summary == null) dest.deleteRecursively()
-            _state.update { s -> if (s.overlay is Overlay.Archive) s.copy(overlay = null) else s }
+            _state.update { s ->
+                s.copy(
+                    operation = null,
+                    overlay = if (s.overlay is Overlay.Archive) null else s.overlay,
+                )
+            }
             if (summary == null) {
-                _events.tryEmit(UiEvent.ExtractFailed(ErrorKind.IO_ERROR))
+                _events.tryEmit(UiEvent.ExtractFailed(failureKind ?: ErrorKind.IO_ERROR))
             } else {
-                _events.tryEmit(UiEvent.Extracted(folderName, summary))
+                _events.tryEmit(UiEvent.Extracted(folderName, summary, PathUtils.normalize(dest.absolutePath)))
                 afterMutation()
             }
         }
+    }
+
+    // ---------- 目标目录选择与内置 ZIP 压缩 ----------
+
+    fun openArchiveDestPicker() {
+        val overlay = _state.value.overlay as? Overlay.Archive ?: return
+        if (overlay.extracting) return
+        val current = overlay.destDir?.takeIf { it.isNotBlank() }
+            ?: PathUtils.parent(overlay.entry.path)
+            ?: container.storageRoot
+        pickerBack = overlay
+        loadPicker(current)
+    }
+
+    fun openCompressDestPicker() {
+        val overlay = _state.value.overlay as? Overlay.Compress ?: return
+        pickerBack = overlay
+        loadPicker(overlay.targetDir)
+    }
+
+    fun updateCompressName(rawName: String) {
+        _state.update { s ->
+            val overlay = s.overlay as? Overlay.Compress ?: return@update s
+            s.copy(overlay = overlay.copy(archiveName = rawName, issue = null))
+        }
+    }
+
+    private fun loadPicker(dir: String) {
+        val root = PathUtils.normalize(container.storageRoot)
+        val candidate = PathUtils.normalize(dir)
+        val current = if (PathUtils.isUnderOrSelf(candidate, root)) candidate else root
+        val parent = PathUtils.parent(current)
+        val canGoUp = parent != null && PathUtils.isUnderOrSelf(parent, root)
+        pickerJob?.cancel()
+        _state.update {
+            it.copy(
+                overlay = Overlay.DirectoryPicker(
+                    currentDir = current,
+                    loading = true,
+                    canGoUp = canGoUp,
+                ),
+            )
+        }
+        pickerJob = viewModelScope.launch {
+            val result = runCatching { container.fileSystem.list(current) }
+            _state.update { s ->
+                val o = s.overlay
+                if (o !is Overlay.DirectoryPicker || o.currentDir != current) return@update s
+                result.fold(
+                    onSuccess = { entries ->
+                        val dirs = FileSorter.sort(entries.filter { it.isDirectory }, _state.value.sort)
+                        s.copy(overlay = o.copy(dirs = dirs, loading = false, error = null))
+                    },
+                    onFailure = { error ->
+                        val kind = if (error is FileOpException) error.kind else ErrorKind.IO_ERROR
+                        s.copy(overlay = o.copy(dirs = emptyList(), loading = false, error = kind))
+                    },
+                )
+            }
+        }
+    }
+
+    fun pickerEnter(path: String) {
+        val overlay = _state.value.overlay as? Overlay.DirectoryPicker ?: return
+        if (overlay.loading) return
+        val target = PathUtils.normalize(path)
+        if (!PathUtils.isUnderOrSelf(target, container.storageRoot)) return
+        loadPicker(target)
+    }
+
+    fun pickerUp() {
+        val overlay = _state.value.overlay as? Overlay.DirectoryPicker ?: return
+        if (overlay.loading || !overlay.canGoUp) return
+        val parent = PathUtils.parent(overlay.currentDir) ?: return
+        if (!PathUtils.isUnderOrSelf(parent, container.storageRoot)) return
+        loadPicker(parent)
+    }
+
+    fun confirmPickerDir() {
+        val overlay = _state.value.overlay as? Overlay.DirectoryPicker ?: return
+        if (overlay.loading || overlay.error != null) return
+        pickerJob?.cancel()
+        val back = pickerBack
+        pickerBack = null
+        val updated: Overlay? = when (back) {
+            is Overlay.Archive -> back.copy(destDir = overlay.currentDir)
+            is Overlay.Compress -> back.copy(targetDir = overlay.currentDir, issue = null)
+            else -> null
+        }
+        _state.update { it.copy(overlay = updated) }
+    }
+
+    fun requestCompressSelected() {
+        val entries = selectedEntries()
+        if (entries.isEmpty()) return
+        requestCompress(entries)
+    }
+
+    fun requestCompress(entries: List<FileEntry>) {
+        if (entries.isEmpty()) return
+        if (_state.value.operation != null) return
+        val firstParent = PathUtils.parent(entries.first().path)
+        val sameParent = firstParent != null && entries.all { PathUtils.parent(it.path) == firstParent }
+        val browserDir = (_state.value.route as? Route.Browser)?.dir
+        val targetDir = when {
+            sameParent -> firstParent
+            browserDir != null -> browserDir
+            else -> container.storageRoot
+        }
+        val base = if (entries.size == 1) {
+            val only = entries.first()
+            if (only.isDirectory) only.name else only.name.substringBeforeLast('.', only.name).ifBlank { only.name }
+        } else {
+            PathUtils.nameOf(targetDir).ifBlank { "archive" }
+        }
+        val existing = runCatching { File(targetDir).list()?.toList().orEmpty() }.getOrDefault(emptyList())
+        val suggested = PathUtils.uniqueName("$base.zip", isDirectory = false, existing = existing)
+        _state.update {
+            it.copy(
+                overlay = Overlay.Compress(
+                    entries = entries,
+                    archiveName = suggested,
+                    targetDir = targetDir,
+                ),
+            )
+        }
+    }
+
+    private fun submitCompress(overlay: Overlay.Compress, rawName: String) {
+        if (_state.value.operation != null || operationJob?.isActive == true) return
+        val trimmed = rawName.trim()
+        val candidate = when {
+            trimmed.isEmpty() -> ""
+            trimmed.lowercase().endsWith(".zip") -> trimmed
+            else -> "$trimmed.zip"
+        }
+        val check = PathUtils.validateName(candidate)
+        if (check.error != null) {
+            _state.update {
+                if (it.overlay is Overlay.Compress) {
+                    it.copy(overlay = overlay.copy(issue = NameIssue.Invalid(check.error)))
+                } else {
+                    it
+                }
+            }
+            return
+        }
+        val targetDir = overlay.targetDir
+        val archivePath = PathUtils.join(targetDir, check.cleanName)
+        _state.update { s ->
+            if (s.overlay is Overlay.Compress) {
+                s.copy(overlay = null, selecting = false, selected = emptySet())
+            } else {
+                s
+            }
+        }
+        operationJob = viewModelScope.launch {
+            val target = File(targetDir)
+            if (!target.isDirectory || overlay.entries.isEmpty()) {
+                _events.tryEmit(UiEvent.CompressFailed(ErrorKind.NOT_FOUND))
+                return@launch
+            }
+            if (File(archivePath).exists()) {
+                _events.tryEmit(UiEvent.CompressFailed(ErrorKind.ALREADY_EXISTS))
+                return@launch
+            }
+            _state.update { s ->
+                s.copy(
+                    operation = OperationUiState(
+                        kind = OpKind.COMPRESS,
+                        itemIndex = 0,
+                        itemCount = overlay.entries.size.coerceAtLeast(1),
+                        itemName = overlay.entries.first().name,
+                        fraction = 0f,
+                    ),
+                )
+            }
+            var failureKind: ErrorKind? = null
+            val summary = try {
+                withContext(Dispatchers.IO) {
+                    ZipArchive.compress(overlay.entries.map { it.path }, archivePath) { done, total, name ->
+                        updateArchiveProgress(done, total, name)
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failureKind = archiveErrorKind(e)
+                null
+            } finally {
+                _state.update { it.copy(operation = null) }
+            }
+            if (summary == null) {
+                _events.tryEmit(UiEvent.CompressFailed(failureKind ?: ErrorKind.IO_ERROR))
+            } else {
+                _events.tryEmit(UiEvent.Compressed(archivePath, summary))
+                afterMutation()
+            }
+        }
+    }
+
+    private fun updateArchiveProgress(done: Int, total: Int, name: String) {
+        _state.update { s ->
+            val op = s.operation ?: return@update s
+            if (op.kind != OpKind.EXTRACT && op.kind != OpKind.COMPRESS) return@update s
+            s.copy(
+                operation = op.copy(
+                    itemIndex = done,
+                    itemCount = total.coerceAtLeast(1),
+                    itemName = name,
+                    fraction = if (total > 0) done.toFloat() / total.toFloat() else 0f,
+                ),
+            )
+        }
+    }
+
+    private fun archiveErrorKind(error: Throwable): ErrorKind = when (error) {
+        is FileOpException -> error.kind
+        is FileNotFoundException -> ErrorKind.NOT_FOUND
+        is SecurityException -> ErrorKind.PERMISSION_DENIED
+        else -> ErrorKind.IO_ERROR
     }
 
     private fun openWith(entry: FileEntry) {
@@ -1151,9 +1424,18 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
     fun dismissOverlay() {
         val overlay = _state.value.overlay
         if (overlay is Overlay.Archive && overlay.extracting) return
+        if (overlay is Overlay.DirectoryPicker) {
+            pickerJob?.cancel()
+            val back = pickerBack
+            pickerBack = null
+            _state.update { it.copy(overlay = back) }
+            return
+        }
         archiveJob?.cancel()
         detailsJob?.cancel()
         previewJob?.cancel()
+        pickerJob?.cancel()
+        pickerBack = null
         _state.update { it.copy(overlay = null) }
     }
 
@@ -1164,6 +1446,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
                 is Overlay.NewFolder -> if (overlay.issue != null) s.copy(overlay = overlay.copy(issue = null)) else s
                 is Overlay.Rename -> if (overlay.issue != null) s.copy(overlay = overlay.copy(issue = null)) else s
                 is Overlay.TrashRename -> if (overlay.issue != null) s.copy(overlay = overlay.copy(issue = null)) else s
+                is Overlay.Compress -> if (overlay.issue != null) s.copy(overlay = overlay.copy(issue = null)) else s
                 else -> s
             }
         }
@@ -1174,6 +1457,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
             is Overlay.NewFolder -> submitNewFolder(overlay, rawName)
             is Overlay.Rename -> submitRename(overlay, rawName)
             is Overlay.TrashRename -> submitTrashRename(overlay, rawName)
+            is Overlay.Compress -> submitCompress(overlay, rawName)
             else -> Unit
         }
     }

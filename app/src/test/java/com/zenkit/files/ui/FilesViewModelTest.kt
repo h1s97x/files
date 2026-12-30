@@ -130,8 +130,9 @@ class FilesViewModelTest {
         slowList: Boolean = false,
         slowMove: Boolean = false,
         slowCopy: Boolean = false,
+        root: String = "/storage",
     ) : AppDependencies {
-        override val storageRoot: String = "/storage"
+        override val storageRoot: String = root
         override val fileSystem: FileSystem = when {
             slowMove -> SlowMoveFileSystem(fs)
             slowCopy -> SlowCopyFileSystem(fs)
@@ -165,11 +166,12 @@ class FilesViewModelTest {
         slowList: Boolean = false,
         slowMove: Boolean = false,
         slowCopy: Boolean = false,
+        root: String = "/storage",
         block: suspend TestScope.(Harness) -> Unit,
     ) = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
-            val harness = Harness(FakeDeps(fs, slowList, slowMove, slowCopy), fs)
+            val harness = Harness(FakeDeps(fs, slowList, slowMove, slowCopy, root), fs)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                 harness.vm.events.collect { harness.events += it }
             }
@@ -1143,5 +1145,301 @@ class FilesViewModelTest {
             !s.trash.loading && s.trash.items.map { it.originalPath }.toSet() ==
                 setOf("/storage/renamed.txt", "/storage/a.txt")
         }
+    }
+
+    @Test
+    fun compressSelectedCreatesZipAndClearsSelection() {
+        val dir = java.nio.file.Files.createTempDirectory("zenkit-compress").toFile()
+        val root = com.zenkit.files.domain.PathUtils.normalize(dir.absolutePath)
+        val file = java.io.File(dir, "a.txt").apply { writeText("alpha") }
+        val fake = FakeFileSystem().dir(root).file("$root/a.txt", size = 5)
+        vmTest(fs = fake, root = root) { h ->
+            advanceUntilIdle()
+            h.vm.openRoot()
+            awaitUntil { !h.vm.state.value.browser.loading && h.vm.state.value.browser.entries.isNotEmpty() }
+            h.vm.toggleSelect("$root/a.txt")
+            h.vm.requestCompressSelected()
+            val overlay = assertIs<Overlay.Compress>(h.vm.state.value.overlay)
+            assertEquals("a.zip", overlay.archiveName)
+            assertEquals(root, overlay.targetDir)
+            assertEquals(listOf("$root/a.txt"), overlay.entries.map { it.path })
+            h.vm.submitName("bundle")
+            awaitUntil { h.events.any { it is UiEvent.Compressed } }
+            val event = h.events.filterIsInstance<UiEvent.Compressed>().single()
+            assertEquals("$root/bundle.zip", event.archivePath)
+            assertEquals(1, event.summary.files)
+            assertEquals(0, event.summary.dirs)
+            val zip = java.io.File(dir, "bundle.zip")
+            assertTrue(zip.exists())
+            assertEquals(listOf("a.txt"), com.zenkit.files.domain.ZipArchive.list(zip.path).entries.map { it.name })
+            assertEquals("alpha", file.readText())
+            assertNull(h.vm.state.value.overlay)
+            assertNull(h.vm.state.value.operation)
+            assertFalse(h.vm.state.value.selecting)
+            assertTrue(h.vm.state.value.selected.isEmpty())
+            awaitUntil { !h.vm.state.value.browser.loading }
+        }
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun compressPickerSelectsTargetAndKeepsEnteredName() {
+        val dir = java.nio.file.Files.createTempDirectory("zenkit-compress-pick").toFile()
+        val root = com.zenkit.files.domain.PathUtils.normalize(dir.absolutePath)
+        val targetDir = java.io.File(dir, "out").apply { mkdirs() }
+        java.io.File(dir, "a.txt").writeText("alpha")
+        val fake = FakeFileSystem()
+            .dir(root)
+            .dir("$root/docs")
+            .dir("$root/out")
+            .file("$root/a.txt", size = 5)
+        vmTest(fs = fake, root = root) { h ->
+            advanceUntilIdle()
+            h.vm.openRoot()
+            awaitUntil { !h.vm.state.value.browser.loading && h.vm.state.value.browser.entries.isNotEmpty() }
+            h.vm.toggleSelect("$root/a.txt")
+            h.vm.requestCompressSelected()
+            assertIs<Overlay.Compress>(h.vm.state.value.overlay)
+            h.vm.updateCompressName("custom")
+            h.vm.openCompressDestPicker()
+            awaitUntil {
+                val o = h.vm.state.value.overlay
+                o is Overlay.DirectoryPicker && !o.loading
+            }
+            val picker = assertIs<Overlay.DirectoryPicker>(h.vm.state.value.overlay)
+            assertEquals(root, picker.currentDir)
+            assertFalse(picker.canGoUp)
+            assertEquals(listOf("docs", "out"), picker.dirs.map { it.name })
+            h.vm.pickerEnter("$root/out")
+            awaitUntil {
+                val o = h.vm.state.value.overlay
+                o is Overlay.DirectoryPicker && !o.loading && o.currentDir == "$root/out"
+            }
+            assertTrue(assertIs<Overlay.DirectoryPicker>(h.vm.state.value.overlay).canGoUp)
+            h.vm.confirmPickerDir()
+            val updated = assertIs<Overlay.Compress>(h.vm.state.value.overlay)
+            assertEquals("$root/out", updated.targetDir)
+            assertEquals("custom", updated.archiveName)
+            assertNull(updated.issue)
+            h.vm.submitName("custom")
+            awaitUntil { h.events.any { it is UiEvent.Compressed } }
+            val event = h.events.filterIsInstance<UiEvent.Compressed>().single()
+            assertEquals("$root/out/custom.zip", event.archivePath)
+            assertTrue(java.io.File(targetDir, "custom.zip").exists())
+            assertFalse(java.io.File(dir, "custom.zip").exists())
+            assertNull(h.vm.state.value.operation)
+        }
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun compressValidatesNameAndReportsTargetFailures() {
+        val dir = java.nio.file.Files.createTempDirectory("zenkit-compress-fail").toFile()
+        val root = com.zenkit.files.domain.PathUtils.normalize(dir.absolutePath)
+        java.io.File(dir, "a.txt").writeText("alpha")
+        java.io.File(dir, "taken.zip").writeText("keep")
+        val fake = FakeFileSystem()
+            .dir(root)
+            .file("$root/a.txt", size = 5)
+            .file("$root/missing.txt", size = 1)
+        vmTest(fs = fake, root = root) { h ->
+            advanceUntilIdle()
+            h.vm.openRoot()
+            awaitUntil { !h.vm.state.value.browser.loading }
+            h.vm.toggleSelect("$root/a.txt")
+            h.vm.requestCompressSelected()
+            h.vm.submitName("bad/name")
+            assertEquals(
+                NameIssue.Invalid(com.zenkit.files.domain.NameError.INVALID_CHAR),
+                assertIs<Overlay.Compress>(h.vm.state.value.overlay).issue,
+            )
+            h.vm.clearNameIssue()
+            assertNull(assertIs<Overlay.Compress>(h.vm.state.value.overlay).issue)
+            h.vm.submitName("   ")
+            assertEquals(
+                NameIssue.Invalid(com.zenkit.files.domain.NameError.BLANK),
+                assertIs<Overlay.Compress>(h.vm.state.value.overlay).issue,
+            )
+            h.vm.submitName("taken.zip")
+            awaitUntil { h.events.any { it is UiEvent.CompressFailed } }
+            assertEquals(
+                UiEvent.CompressFailed(ErrorKind.ALREADY_EXISTS),
+                h.events.filterIsInstance<UiEvent.CompressFailed>().last(),
+            )
+            assertEquals("keep", java.io.File(dir, "taken.zip").readText())
+            assertNull(h.vm.state.value.operation)
+
+            h.vm.requestCompress(listOf(FileEntry("$root/missing.txt", "missing.txt", isDirectory = false)))
+            assertIs<Overlay.Compress>(h.vm.state.value.overlay)
+            h.vm.submitName("missing")
+            awaitUntil { h.events.filterIsInstance<UiEvent.CompressFailed>().size == 2 }
+            assertEquals(
+                UiEvent.CompressFailed(ErrorKind.NOT_FOUND),
+                h.events.filterIsInstance<UiEvent.CompressFailed>().last(),
+            )
+            assertFalse(java.io.File(dir, "missing.zip").exists())
+            assertFalse(java.io.File(dir, "missing.zip.part").exists())
+            assertNull(h.vm.state.value.operation)
+
+            val noDir = com.zenkit.files.domain.PathUtils.join(root, "no-such-dir")
+            h.vm.requestCompress(listOf(FileEntry("$noDir/orphan.txt", "orphan.txt", isDirectory = false)))
+            assertEquals(noDir, assertIs<Overlay.Compress>(h.vm.state.value.overlay).targetDir)
+            h.vm.submitName("x")
+            awaitUntil { h.events.filterIsInstance<UiEvent.CompressFailed>().size == 3 }
+            assertEquals(
+                UiEvent.CompressFailed(ErrorKind.NOT_FOUND),
+                h.events.filterIsInstance<UiEvent.CompressFailed>().last(),
+            )
+            assertFalse(java.io.File(dir, "no-such-dir").exists())
+            assertNull(h.vm.state.value.operation)
+        }
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun extractArchiveHonorsSelectedTargetDir() {
+        val dir = java.nio.file.Files.createTempDirectory("zenkit-extract-target").toFile()
+        val root = com.zenkit.files.domain.PathUtils.normalize(dir.absolutePath)
+        val zip = java.io.File(dir, "bundle.zip")
+        java.util.zip.ZipOutputStream(zip.outputStream()).use { out ->
+            out.putNextEntry(java.util.zip.ZipEntry("a.txt"))
+            out.write("hello".toByteArray())
+            out.closeEntry()
+        }
+        java.io.File(dir, "dest").mkdirs()
+        val fake = FakeFileSystem().dir(root).dir("$root/docs").dir("$root/dest")
+        vmTest(fs = fake, root = root) { h ->
+            advanceUntilIdle()
+            h.vm.openArchive(FileEntry("$root/bundle.zip", "bundle.zip", isDirectory = false))
+            awaitUntil {
+                val overlay = h.vm.state.value.overlay
+                overlay is Overlay.Archive && !overlay.loading && overlay.listing != null
+            }
+            h.vm.openArchiveDestPicker()
+            awaitUntil {
+                val o = h.vm.state.value.overlay
+                o is Overlay.DirectoryPicker && !o.loading
+            }
+            h.vm.pickerEnter("$root/dest")
+            awaitUntil {
+                val o = h.vm.state.value.overlay
+                o is Overlay.DirectoryPicker && !o.loading && o.currentDir == "$root/dest"
+            }
+            h.vm.confirmPickerDir()
+            val archiveOverlay = assertIs<Overlay.Archive>(h.vm.state.value.overlay)
+            assertEquals("$root/dest", archiveOverlay.destDir)
+            h.vm.extractArchive()
+            awaitUntil { h.events.any { it is UiEvent.Extracted } }
+            val event = h.events.filterIsInstance<UiEvent.Extracted>().single()
+            assertEquals("bundle", event.folderName)
+            assertEquals("$root/dest/bundle", event.folderPath)
+            assertEquals(1, event.summary.extractedFiles)
+            assertTrue(java.io.File(dir, "dest/bundle/a.txt").exists())
+            assertFalse(java.io.File(dir, "bundle").exists())
+            assertNull(h.vm.state.value.overlay)
+            assertNull(h.vm.state.value.operation)
+        }
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun archivePickerNavigatesBackOnDismissAndShowsErrors() {
+        val dir = java.nio.file.Files.createTempDirectory("zenkit-picker").toFile()
+        val root = com.zenkit.files.domain.PathUtils.normalize(dir.absolutePath)
+        java.io.File(dir, "a.txt").writeText("alpha")
+        val locked = "$root/locked"
+        val fake = FakeFileSystem()
+            .dir(root)
+            .dir("$root/docs")
+            .dir(locked)
+            .file("$root/a.txt", size = 5)
+            .also { it.unreadableDirs += locked }
+        vmTest(fs = fake, root = root) { h ->
+            advanceUntilIdle()
+            h.vm.openRoot()
+            awaitUntil { !h.vm.state.value.browser.loading }
+            h.vm.toggleSelect("$root/a.txt")
+            h.vm.requestCompressSelected()
+            h.vm.openCompressDestPicker()
+            awaitUntil {
+                val o = h.vm.state.value.overlay
+                o is Overlay.DirectoryPicker && !o.loading
+            }
+            h.vm.pickerEnter(locked)
+            awaitUntil {
+                val o = h.vm.state.value.overlay
+                o is Overlay.DirectoryPicker && !o.loading && o.currentDir == locked
+            }
+            val failed = assertIs<Overlay.DirectoryPicker>(h.vm.state.value.overlay)
+            assertEquals(ErrorKind.PERMISSION_DENIED, failed.error)
+            assertTrue(failed.dirs.isEmpty())
+            h.vm.confirmPickerDir()
+            assertIs<Overlay.DirectoryPicker>(h.vm.state.value.overlay)
+            h.vm.dismissOverlay()
+            val back = assertIs<Overlay.Compress>(h.vm.state.value.overlay)
+            assertEquals(root, back.targetDir)
+            h.vm.openCompressDestPicker()
+            awaitUntil {
+                val o = h.vm.state.value.overlay
+                o is Overlay.DirectoryPicker && !o.loading
+            }
+            h.vm.pickerEnter("$root/docs")
+            awaitUntil {
+                val o = h.vm.state.value.overlay
+                o is Overlay.DirectoryPicker && !o.loading && o.currentDir == "$root/docs"
+            }
+            h.vm.pickerUp()
+            awaitUntil {
+                val o = h.vm.state.value.overlay
+                o is Overlay.DirectoryPicker && !o.loading && o.currentDir == root
+            }
+            h.vm.confirmPickerDir()
+            assertEquals(root, assertIs<Overlay.Compress>(h.vm.state.value.overlay).targetDir)
+            h.vm.dismissOverlay()
+            assertNull(h.vm.state.value.overlay)
+        }
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun extractArchiveFailsWhenArchiveDisappearsOrTargetMissing() {
+        val dir = java.nio.file.Files.createTempDirectory("zenkit-extract-fail").toFile()
+        val root = com.zenkit.files.domain.PathUtils.normalize(dir.absolutePath)
+        val zip = java.io.File(dir, "gone.zip")
+        java.util.zip.ZipOutputStream(zip.outputStream()).use { out ->
+            out.putNextEntry(java.util.zip.ZipEntry("a.txt"))
+            out.write("hi".toByteArray())
+            out.closeEntry()
+        }
+        val fake = FakeFileSystem().dir(root).dir("$root/virtual-only")
+        vmTest(fs = fake, root = root) { h ->
+            advanceUntilIdle()
+            h.vm.openArchive(FileEntry("$root/gone.zip", "gone.zip", isDirectory = false))
+            awaitUntil {
+                val overlay = h.vm.state.value.overlay
+                overlay is Overlay.Archive && !overlay.loading && overlay.listing != null
+            }
+            h.vm.openArchiveDestPicker()
+            awaitUntil {
+                val o = h.vm.state.value.overlay
+                o is Overlay.DirectoryPicker && !o.loading
+            }
+            h.vm.pickerEnter("$root/virtual-only")
+            awaitUntil {
+                val o = h.vm.state.value.overlay
+                o is Overlay.DirectoryPicker && !o.loading && o.currentDir == "$root/virtual-only"
+            }
+            h.vm.confirmPickerDir()
+            assertIs<Overlay.Archive>(h.vm.state.value.overlay)
+            h.vm.extractArchive()
+            awaitUntil { h.events.any { it is UiEvent.ExtractFailed } }
+            assertEquals(
+                UiEvent.ExtractFailed(ErrorKind.NOT_FOUND),
+                h.events.filterIsInstance<UiEvent.ExtractFailed>().single(),
+            )
+            assertNull(h.vm.state.value.operation)
+            assertNull(h.vm.state.value.overlay)
+        }
+        dir.deleteRecursively()
     }
 }
