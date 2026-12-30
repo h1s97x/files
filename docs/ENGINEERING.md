@@ -20,12 +20,12 @@
 
 - Gradle 缓存：声明 `gradle:/root/.gradle:copy-on-write` 数据卷。
 
-## 本地基线（2026-12-31）
+## 本地基线（2026-12-31，0.0.5）
 
-- `:app:testDebugUnitTest`：18 个测试类、188 项单元测试全部通过（0 失败 / 0 错误 / 0 跳过）。
-- `:app:assembleDebug`：构建成功，产物 `app/build/outputs/apk/debug/app-debug.apk`（12,803,275 字节）。
+- `:app:testDebugUnitTest`：19 个测试类、200 项单元测试全部通过（0 失败 / 0 错误 / 0 跳过）。
+- `:app:assembleDebug`：构建成功，产物 `app/build/outputs/apk/debug/app-debug.apk`（12,843,683 字节）。
 - `:app:ktlintCheck`：主源码、单测源码与 Kotlin 脚本均通过，0 项告警。
-- 本地命令：`./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck`（未运行 `gradlew --stop`）；归档依赖 zip4j 2.11.5、commons-compress 1.27.1、xz 1.10 均为宽松许可（Apache-2.0 / Public Domain），0.0.3 新增 androidx.exifinterface 1.3.6（Apache-2.0）；依赖已缓存到本地 Gradle 目录后离线通过。
+- 本地命令：`./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck`（未运行 `gradlew --stop`）；归档依赖 zip4j 2.11.5、commons-compress 1.27.1、xz 1.10 均为宽松许可（Apache-2.0 / Public Domain），0.0.3 新增 androidx.exifinterface 1.3.6（Apache-2.0）；0.0.5 未新增依赖；依赖已缓存到本地 Gradle 目录后离线通过。
 
 ## 覆盖率（Kover）
 
