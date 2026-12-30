@@ -6,6 +6,24 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-31
+
+### Added
+
+- TAR / 压缩流浏览与解压：支持 TAR、tar.gz / tgz、tar.bz2 / tbz2 / tbz、tar.xz / txz 与单文件 gz / bz2 / xz 的识别（扩展名 + 魔数嗅探 + 内嵌 TAR 探测）、条目列表与解压；跳过符号链接 / 硬链接 / 设备文件与 `../` 越界条目；gzip 解压大小取 ISIZE 尾部，bz2 / xz 流式统计（大文件列表较慢）；复用 commons-compress 1.27.1 与 xz 1.10，无新增归档依赖；分类与 MIME 补齐 tgz / tbz2 / tbz / txz；新增 TAR / 压缩流夹具与 5 个 `ArchiveFormatsTest` 用例。
+- 加密 ZIP / 7z 创建：多选「压缩」可选 ZIP 或 7z 格式并选填密码（ZIP 使用 zip4j AES-256，7z 使用内容加密，留空不加密）；压缩对话框新增格式胶囊与掩码密码输入，切换格式自动联动名称后缀，提交时纠正错误后缀；沿用 `.part` 临时文件 + 原子重命名与失败清理；新增 3 个 `ArchiveFormatsTest` 用例与 1 个 ViewModel 用例。
+- 图片预览 EXIF 方向纠正：新增 `ExifOrientation` 纯逻辑映射（8 种方向 → 旋转 + 水平镜像），预览解码后按 Matrix 纠正并交换宽高；引入 androidx.exifinterface 1.3.6（Apache-2.0）；新增 1 个 `PreviewTest` 用例。
+- 单测总数 179 个（18 个测试类）全部通过；`:app:assembleDebug` 与 `:app:ktlintCheck` 通过（离线）。
+
+### Fixed
+
+- 修复损坏 gz / bz2 / xz 解压时头部错误被吞为「失败 1 项」的问题，改为与列表一致抛出打开失败原因。
+- 修复压缩格式切换时 `.7z` 后缀按 4 字符截断导致名称丢失的问题（`.7z` 为 3 字符）。
+
+### Notes
+
+- RAR 浏览 / 解压未落地：junrar / UnRAR 许可非宽松，暂无宽松许可的纯 Java 实现；分卷压缩包、压缩中途取消与字节级进度、头部加密 7z 创建留待后续版本。
+
 ## [0.0.2] - 2026-12-31
 
 ### Added
