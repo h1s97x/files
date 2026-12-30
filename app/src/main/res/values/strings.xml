@@ -152,6 +152,15 @@
     <!-- 对话框 -->
     <string name="dialog_new_folder_title">新建文件夹</string>
     <string name="dialog_rename_title">重命名</string>
+    <string name="dialog_batch_rename_title">批量重命名（%1$d 项）</string>
+    <string name="dialog_batch_rename_desc">支持 {name} 原名与 {n} 序号；文件自动保留扩展名，例如 {name}_{n}</string>
+    <string name="dialog_batch_rename_hint">重命名模板</string>
+    <string name="batch_rename_error_empty">请输入重命名模板</string>
+    <string name="batch_rename_error_no_placeholder">模板需包含 {name} 或 {n}</string>
+    <string name="batch_rename_error_invalid">生成的文件名不合法</string>
+    <string name="batch_rename_error_too_long">生成的文件名过长</string>
+    <string name="batch_rename_error_duplicate">批内生成重名</string>
+    <string name="batch_rename_error_conflict">目标名称已存在</string>
     <string name="dialog_name_hint">名称</string>
     <string name="dialog_confirm">确定</string>
     <string name="dialog_cancel">取消</string>
@@ -205,6 +214,9 @@
     <!-- 操作反馈 -->
     <string name="event_created">已创建文件夹「%1$s」</string>
     <string name="event_renamed">已重命名为「%1$s」</string>
+    <string name="event_batch_renamed">已批量重命名 %1$d 项</string>
+    <string name="event_batch_rename_partial">已重命名 %1$d 项，其余失败：%2$s</string>
+    <string name="event_batch_rename_failed">批量重命名失败：%1$s</string>
     <string name="event_rename_undone">已撤销重命名，恢复为「%1$s」</string>
     <string name="event_rename_undo_failed">撤销重命名失败：%1$s</string>
     <string name="event_deleted">已移到回收站：%1$d 项</string>

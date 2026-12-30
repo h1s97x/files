@@ -111,6 +111,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.zenkit.files.R
 import com.zenkit.files.data.PreviewContent
 import com.zenkit.files.domain.ArchiveFormat
+import com.zenkit.files.domain.BatchRenameError
 import com.zenkit.files.domain.ClipboardMode
 import com.zenkit.files.domain.ClipboardState
 import com.zenkit.files.domain.CompressFormat
@@ -729,6 +730,137 @@ fun NameInputDialog(
 }
 
 @Composable
+private fun batchRenameErrorText(error: BatchRenameError): String = stringResource(
+    when (error) {
+        BatchRenameError.EMPTY_TEMPLATE -> R.string.batch_rename_error_empty
+        BatchRenameError.NO_PLACEHOLDER -> R.string.batch_rename_error_no_placeholder
+        BatchRenameError.INVALID_NAME -> R.string.batch_rename_error_invalid
+        BatchRenameError.TOO_LONG -> R.string.batch_rename_error_too_long
+        BatchRenameError.DUPLICATE -> R.string.batch_rename_error_duplicate
+        BatchRenameError.CONFLICT -> R.string.batch_rename_error_conflict
+    },
+)
+
+@Composable
+fun BatchRenameDialog(
+    count: Int,
+    initialTemplate: String,
+    error: BatchRenameError?,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onTemplateChanged: () -> Unit = {},
+) {
+    val palette = LocalFilesPalette.current
+    var text by remember(initialTemplate) { mutableStateOf(initialTemplate) }
+    val errorText = error?.let { batchRenameErrorText(it) }
+    val focusRequester = remember { FocusRequester() }
+    val showCounter = text.length >= NAME_COUNTER_THRESHOLD
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = stringResource(R.string.dialog_batch_rename_title, count),
+                style = MaterialTheme.typography.titleMedium,
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    text = stringResource(R.string.dialog_batch_rename_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = {
+                        if (it.length <= PathUtils.MAX_NAME_LENGTH) {
+                            text = it
+                            onTemplateChanged()
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester),
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.dialog_batch_rename_hint), color = palette.muted) },
+                    isError = errorText != null,
+                    shape = FilesShapes.Inner,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onConfirm(text) }),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = palette.text,
+                        unfocusedTextColor = palette.text,
+                        cursorColor = palette.accent,
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.hairline,
+                        errorBorderColor = palette.danger,
+                        focusedContainerColor = palette.surfaceAlt,
+                        unfocusedContainerColor = palette.surfaceAlt,
+                        errorContainerColor = palette.surfaceAlt,
+                    ),
+                )
+                if (errorText != null || showCounter) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (errorText != null) {
+                            Text(
+                                text = errorText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.danger,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                        if (showCounter) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(
+                                    R.string.dialog_name_counter,
+                                    text.length,
+                                    PathUtils.MAX_NAME_LENGTH,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (text.length >= PathUtils.MAX_NAME_LENGTH) palette.danger else palette.muted,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(text) },
+                colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
+            ) {
+                Text(text = stringResource(R.string.dialog_confirm), fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                colors = ButtonDefaults.textButtonColors(contentColor = palette.body),
+            ) {
+                Text(text = stringResource(R.string.dialog_cancel))
+            }
+        },
+        containerColor = palette.surface,
+        titleContentColor = palette.text,
+        textContentColor = palette.body,
+        shape = FilesShapes.Panel,
+    )
+}
+
+@Composable
 fun DeleteConfirmDialog(
     entries: List<FileEntry>,
     onConfirm: () -> Unit,
@@ -1131,6 +1263,7 @@ fun SelectionBar(
             SelectionAction(R.string.selection_copy, FilesIconKind.Copy, palette.text, palette.surfaceAlt, onCopy)
             SelectionAction(R.string.selection_cut, FilesIconKind.Cut, palette.text, palette.surfaceAlt, onCut)
             SelectionAction(R.string.selection_compress, FilesIconKind.Archive, palette.text, palette.surfaceAlt, onCompress)
+            SelectionAction(R.string.selection_rename, FilesIconKind.Edit, palette.text, palette.surfaceAlt, onRename)
             AnimatedVisibility(
                 visible = single,
                 enter = fadeIn(tween(durationMillis = 160)) +
@@ -1138,10 +1271,7 @@ fun SelectionBar(
                 exit = fadeOut(tween(durationMillis = 120)) +
                     shrinkHorizontally(tween(durationMillis = 180), shrinkTowards = Alignment.Start),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SelectionAction(R.string.selection_rename, FilesIconKind.Edit, palette.text, palette.surfaceAlt, onRename)
-                    SelectionAction(R.string.selection_details, FilesIconKind.Info, palette.text, palette.surfaceAlt, onDetails)
-                }
+                SelectionAction(R.string.selection_details, FilesIconKind.Info, palette.text, palette.surfaceAlt, onDetails)
             }
             SelectionAction(R.string.selection_delete, FilesIconKind.Trash, palette.danger, palette.dangerSoft, onDelete)
         }

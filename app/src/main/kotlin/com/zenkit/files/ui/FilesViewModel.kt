@@ -15,6 +15,8 @@ import com.zenkit.files.domain.AppearanceSettings
 import com.zenkit.files.domain.ArchiveCancelException
 import com.zenkit.files.domain.ArchiveListing
 import com.zenkit.files.domain.ArchivePasswordException
+import com.zenkit.files.domain.BatchRenameError
+import com.zenkit.files.domain.BatchRenamePlanner
 import com.zenkit.files.domain.CategoryAnalyzer
 import com.zenkit.files.domain.CategorySummary
 import com.zenkit.files.domain.ClipboardMode
@@ -86,6 +88,11 @@ sealed interface NameIssue {
 sealed interface Overlay {
     data class NewFolder(val issue: NameIssue? = null) : Overlay
     data class Rename(val entry: FileEntry, val issue: NameIssue? = null) : Overlay
+    data class BatchRename(
+        val entries: List<FileEntry>,
+        val template: String = BatchRenamePlanner.DEFAULT_TEMPLATE,
+        val error: BatchRenameError? = null,
+    ) : Overlay
     data class DeleteConfirm(val entries: List<FileEntry>) : Overlay
     data class Details(
         val entry: FileEntry,
@@ -155,6 +162,9 @@ sealed interface UiEvent {
     data class Created(val name: String) : UiEvent
     data class Renamed(val name: String, val undo: RenameUndo? = null) : UiEvent
     data class RenameUndone(val name: String) : UiEvent
+    data class BatchRenamed(val count: Int) : UiEvent
+    data class BatchRenamePartial(val succeeded: Int, val failed: ErrorKind) : UiEvent
+    data class BatchRenameFailed(val kind: ErrorKind) : UiEvent
     data class RenameUndoFailed(val kind: ErrorKind) : UiEvent
     data class Deleted(val count: Int, val batchId: String? = null) : UiEvent
     data class DeletePartial(
@@ -1842,8 +1852,12 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
     }
 
     fun requestRenameSelected() {
-        val entry = selectedEntries().singleOrNull() ?: return
-        _state.update { it.copy(overlay = Overlay.Rename(entry)) }
+        val entries = selectedEntries()
+        when {
+            entries.isEmpty() -> return
+            entries.size == 1 -> _state.update { it.copy(overlay = Overlay.Rename(entries.first())) }
+            else -> _state.update { it.copy(overlay = Overlay.BatchRename(entries)) }
+        }
     }
 
     fun requestRename(entry: FileEntry) {
@@ -1884,6 +1898,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
             when (val overlay = s.overlay) {
                 is Overlay.NewFolder -> if (overlay.issue != null) s.copy(overlay = overlay.copy(issue = null)) else s
                 is Overlay.Rename -> if (overlay.issue != null) s.copy(overlay = overlay.copy(issue = null)) else s
+                is Overlay.BatchRename -> if (overlay.error != null) s.copy(overlay = overlay.copy(error = null)) else s
                 is Overlay.TrashRename -> if (overlay.issue != null) s.copy(overlay = overlay.copy(issue = null)) else s
                 is Overlay.Compress -> if (overlay.issue != null) s.copy(overlay = overlay.copy(issue = null)) else s
                 else -> s
@@ -1895,6 +1910,7 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
         when (val overlay = _state.value.overlay) {
             is Overlay.NewFolder -> submitNewFolder(overlay, rawName)
             is Overlay.Rename -> submitRename(overlay, rawName)
+            is Overlay.BatchRename -> submitBatchRename(overlay, rawName)
             is Overlay.TrashRename -> submitTrashRename(overlay, rawName)
             is Overlay.Compress -> submitCompress(overlay, rawName)
             else -> Unit
@@ -1957,6 +1973,85 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
                 _state.update { if (it.overlay is Overlay.Rename) it.copy(overlay = overlay.copy(issue = NameIssue.Failed(e.kind))) else it }
             } catch (_: Exception) {
                 _state.update { if (it.overlay is Overlay.Rename) it.copy(overlay = overlay.copy(issue = NameIssue.Failed(ErrorKind.IO_ERROR))) else it }
+            }
+        }
+    }
+
+    private fun submitBatchRename(overlay: Overlay.BatchRename, rawTemplate: String) {
+        val template = rawTemplate.trim()
+        val pre = BatchRenamePlanner.plan(overlay.entries, template)
+        if (pre.error != null) {
+            setBatchRenameError(overlay, rawTemplate, pre.error)
+            return
+        }
+        viewModelScope.launch {
+            val dirs = overlay.entries
+                .mapNotNull { PathUtils.parent(PathUtils.normalize(it.path)) }
+                .distinct()
+            val existingByDir = HashMap<String, Collection<String>>()
+            for (dir in dirs) {
+                existingByDir[dir] = try {
+                    container.fileSystem.list(dir).map { it.name }
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            val plan = BatchRenamePlanner.plan(overlay.entries, template, existingByDir)
+            if (plan.error != null) {
+                setBatchRenameError(overlay, rawTemplate, plan.error)
+                return@launch
+            }
+            val pending = plan.items.filter { it.newName != it.entry.name }
+            if (pending.isEmpty()) {
+                _state.update { s -> if (s.overlay is Overlay.BatchRename) s.copy(overlay = null) else s }
+                return@launch
+            }
+            var done = 0
+            var failureKind: ErrorKind? = null
+            for (item in pending) {
+                try {
+                    container.fileSystem.rename(PathUtils.normalize(item.entry.path), item.newName)
+                    done++
+                } catch (e: FileOpException) {
+                    failureKind = e.kind
+                    break
+                } catch (_: Exception) {
+                    failureKind = ErrorKind.IO_ERROR
+                    break
+                }
+            }
+            val failed = failureKind
+            if (failed == null) {
+                _state.update { s ->
+                    if (s.overlay is Overlay.BatchRename) {
+                        s.copy(overlay = null, selecting = false, selected = emptySet())
+                    } else {
+                        s
+                    }
+                }
+                _events.tryEmit(UiEvent.BatchRenamed(done))
+            } else if (done > 0) {
+                _state.update { s ->
+                    if (s.overlay is Overlay.BatchRename) {
+                        s.copy(overlay = null, selecting = false, selected = emptySet())
+                    } else {
+                        s
+                    }
+                }
+                _events.tryEmit(UiEvent.BatchRenamePartial(done, failed))
+            } else {
+                _events.tryEmit(UiEvent.BatchRenameFailed(failed))
+            }
+            afterMutation()
+        }
+    }
+
+    private fun setBatchRenameError(overlay: Overlay.BatchRename, rawTemplate: String, error: BatchRenameError) {
+        _state.update { s ->
+            if (s.overlay is Overlay.BatchRename) {
+                s.copy(overlay = overlay.copy(template = rawTemplate, error = error))
+            } else {
+                s
             }
         }
     }

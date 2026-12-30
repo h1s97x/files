@@ -31,6 +31,7 @@ import com.zenkit.files.domain.ErrorKind
 import com.zenkit.files.domain.PreviewSupport
 import com.zenkit.files.ui.components.AppearanceDialog
 import com.zenkit.files.ui.components.ArchiveDialog
+import com.zenkit.files.ui.components.BatchRenameDialog
 import com.zenkit.files.ui.components.ClearTrashDialog
 import com.zenkit.files.ui.components.CompressDialog
 import com.zenkit.files.ui.components.DeleteConfirmDialog
@@ -223,6 +224,15 @@ fun FilesApp(
             onNameChanged = viewModel::clearNameIssue,
         )
 
+        is Overlay.BatchRename -> BatchRenameDialog(
+            count = overlay.entries.size,
+            initialTemplate = overlay.template,
+            error = overlay.error,
+            onConfirm = viewModel::submitName,
+            onDismiss = viewModel::dismissOverlay,
+            onTemplateChanged = viewModel::clearNameIssue,
+        )
+
         is Overlay.TrashRename -> NameInputDialog(
             title = stringResource(R.string.dialog_rename_title),
             initialName = com.zenkit.files.domain.PathUtils.nameOf(overlay.item.originalPath),
@@ -331,6 +341,16 @@ private fun UiEvent.undoAction(): UndoAction? = when (this) {
 private fun UiEvent.message(context: Context): String = when (this) {
     is UiEvent.Created -> context.getString(R.string.event_created, name)
     is UiEvent.Renamed -> context.getString(R.string.event_renamed, name)
+    is UiEvent.BatchRenamed -> context.getString(R.string.event_batch_renamed, count)
+    is UiEvent.BatchRenamePartial -> context.getString(
+        R.string.event_batch_rename_partial,
+        succeeded,
+        context.getString(failed.labelRes()),
+    )
+    is UiEvent.BatchRenameFailed -> context.getString(
+        R.string.event_batch_rename_failed,
+        context.getString(kind.labelRes()),
+    )
     is UiEvent.RenameUndone -> context.getString(R.string.event_rename_undone, name)
     is UiEvent.RenameUndoFailed -> context.getString(R.string.event_rename_undo_failed, context.getString(kind.labelRes()))
     is UiEvent.Deleted -> context.getString(R.string.event_deleted, count)

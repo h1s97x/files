@@ -1895,4 +1895,67 @@ class FilesViewModelTest {
         h.vm.dismissOverlay()
         assertNull(h.vm.state.value.overlay)
     }
+
+    @Test
+    fun batchRenameSelectedRenamesAllWithTemplate() = vmTest { h ->
+        advanceUntilIdle()
+        h.vm.openRoot()
+        advanceUntilIdle()
+        h.vm.toggleSelect("/storage/a.txt")
+        h.vm.toggleSelect("/storage/b.txt")
+        h.vm.requestRenameSelected()
+        val overlay = assertIs<Overlay.BatchRename>(h.vm.state.value.overlay)
+        assertEquals(2, overlay.entries.size)
+        assertEquals("{name}_{n}", overlay.template)
+        h.vm.submitName("{name}_{n}")
+        awaitUntil { h.events.any { it is UiEvent.BatchRenamed } }
+        assertEquals(UiEvent.BatchRenamed(2), h.events.filterIsInstance<UiEvent.BatchRenamed>().single())
+        assertTrue(h.fs.exists("/storage/a_1.txt"))
+        assertTrue(h.fs.exists("/storage/b_2.txt"))
+        assertFalse(h.fs.exists("/storage/a.txt"))
+        assertFalse(h.fs.exists("/storage/b.txt"))
+        assertNull(h.vm.state.value.overlay)
+        assertFalse(h.vm.state.value.selecting)
+        assertTrue(h.vm.state.value.selected.isEmpty())
+        awaitUntil { h.vm.state.value.browser.entries.any { it.name == "a_1.txt" } }
+    }
+
+    @Test
+    fun batchRenameValidatesTemplateAndConflicts() = vmTest { h ->
+        advanceUntilIdle()
+        h.vm.openRoot()
+        advanceUntilIdle()
+        h.vm.toggleSelect("/storage/a.txt")
+        h.vm.toggleSelect("/storage/b.txt")
+        h.vm.requestRenameSelected()
+        h.vm.submitName("plain")
+        assertEquals(
+            com.zenkit.files.domain.BatchRenameError.NO_PLACEHOLDER,
+            assertIs<Overlay.BatchRename>(h.vm.state.value.overlay).error,
+        )
+        h.vm.clearNameIssue()
+        assertNull(assertIs<Overlay.BatchRename>(h.vm.state.value.overlay).error)
+        h.vm.submitName("a/b_{n}")
+        assertEquals(
+            com.zenkit.files.domain.BatchRenameError.INVALID_NAME,
+            assertIs<Overlay.BatchRename>(h.vm.state.value.overlay).error,
+        )
+        h.vm.submitName("   ")
+        assertEquals(
+            com.zenkit.files.domain.BatchRenameError.EMPTY_TEMPLATE,
+            assertIs<Overlay.BatchRename>(h.vm.state.value.overlay).error,
+        )
+
+        h.fs.file("/storage/a_1.txt")
+        h.vm.submitName("{name}_{n}")
+        awaitUntil {
+            val o = h.vm.state.value.overlay
+            o is Overlay.BatchRename && o.error == com.zenkit.files.domain.BatchRenameError.CONFLICT
+        }
+        assertTrue(h.fs.exists("/storage/a.txt"))
+        assertTrue(h.fs.exists("/storage/b.txt"))
+        assertTrue(h.events.none { it is UiEvent.BatchRenamed })
+        h.vm.dismissOverlay()
+        assertNull(h.vm.state.value.overlay)
+    }
 }
