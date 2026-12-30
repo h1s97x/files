@@ -6,6 +6,15 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-12-31
+
+### Added
+
+- 压缩包单条目解压：压缩包弹窗每个文件条目新增「解压」按钮，仅解压所选条目到目标目录（默认压缩包所在目录，重名自动生成唯一名称，弹窗保持打开）；`ZipArchive.extractEntry` 覆盖 ZIP / 7z / TAR / gz·bz2·xz，校验路径安全、加密密码与取消清理；新增 2 个 `ArchiveFormatsTest` 与 1 个 ViewModel 用例。
+- 图片预览旋转与相邻切换：图片预览顶部新增「旋转」按钮按 90° 循环旋转（旋转后复位缩放）；同目录多张图片时显示「上一张 / 下一张」与序号，首尾循环切换；新增 1 个 `PreviewTest` 与 1 个 ViewModel 用例。
+- 批量重命名：多选栏常驻重命名入口，支持 `{name}` 原名与 `{n}` 序号模板、文件自动保留扩展名，校验非法名、超长与同目录冲突，提示部分失败；新增 5 个 `BatchRenameTest` 与 2 个 ViewModel 用例。
+- 单测总数 200 个（19 个测试类）全部通过；`:app:assembleDebug` 与 `:app:ktlintCheck` 通过（离线）。
+
 ## [0.0.4] - 2026-12-31
 
 ### Added
