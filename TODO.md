@@ -1,6 +1,6 @@
 # TODO — ZenKit Files
 
-> 当前版本：**0.0.1**（versionCode 1）；单测 169 个全部通过（18 个测试类）；debug APK 12,715,404 字节（`app/build/outputs/apk/debug/app-debug.apk`）。
+> 当前版本：**0.0.2**（versionCode 2）；单测 169 个全部通过（18 个测试类）；debug APK 12,715,404 字节（`app/build/outputs/apk/debug/app-debug.apk`）。
 > 最近一次更新：2026-12-31。
 
 ## 已完成（0.0.2 本轮）

@@ -6,6 +6,8 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-31
+
 ### Added
 
 - 存储分析：首页新增「存储分析」入口，展示存储总占用与文件数、按文件类型（图片 / 视频 / 音频 / 文档 / 压缩包 / 安装包 / 其他）统计占用并绘制 Compose Canvas 环形图与占比列表、按顶层文件夹统计占用条形图、大文件排行；点击类型 / 大文件进入列表、点击文件夹或「定位」进入目录浏览；列表内删除沿用二次确认并移入回收站，删除后返回统计自动刷新；新增 `StorageAnalyzer` 领域聚合与 `StorageAnalyzerTest` 3 个用例、`StorageAnalysisScreen` / `AnalysisListScreen` 界面与 1 个 ViewModel 用例。
