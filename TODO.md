@@ -3,6 +3,16 @@
 > 当前版本：**0.0.2**（versionCode 2）；单测 169 个全部通过（18 个测试类）；debug APK 12,715,404 字节（`app/build/outputs/apk/debug/app-debug.apk`）。
 > 最近一次更新：2026-12-31。
 
+## 已完成（0.0.3 本轮）
+
+- [x] TAR / 压缩流浏览解压：`ZipArchive` 新增 TAR / tar.gz / tar.bz2 / tar.xz 与单文件 gz / bz2 / xz 的识别（扩展名 + 魔数嗅探 + gz/bz2/xz 内嵌 TAR 探测）、列表与解压；跳过符号 / 硬链接与越界条目；gzip 大小取 ISIZE 尾部、bz2 / xz 流式统计；复用 commons-compress 1.27.1 与 xz 1.10（无新增归档依赖）；分类与 MIME 补齐 tgz / tbz2 / tbz / txz；新增 `ArchiveFixtures` TAR / 压缩流夹具与 `ArchiveFormatsTest` 5 个用例（TAR 列表解压与截断、危险链接跳过、7 种压缩 TAR 变体、单文件压缩流、损坏包拒绝）。
+- [x] 加密 ZIP / 7z 创建：`compress` 支持格式（ZIP / 7z）与可选密码；ZIP 密码走 zip4j AES-256（目录条目自动 STORE 不加密）、7z 走 commons-compress 内容加密；压缩对话框新增格式胶囊与密码输入（掩码），切换格式自动改后缀（修正 `.7z` 三字符截断）、提交时纠正错误后缀；新增 3 个 `ArchiveFormatsTest` 用例（加密 ZIP 含目录往返与错误密码、空密码不加密、7z 普通 / 加密创建）与 1 个 ViewModel 用例（格式切换后缀联动 + 加密 7z 往返）。
+- [x] 图片 EXIF 方向纠正：新增 `ExifOrientation` 纯逻辑映射（8 种方向 → 旋转 + 镜像）与 `PreviewTest` 1 个用例；`AndroidPreviewLoader` 引入 androidx.exifinterface 1.3.6（Apache-2.0，已缓存离线解析）读取方向并按 Matrix 旋转 / 镜像、交换宽高。
+- [x] 修复：损坏 gz / bz2 / xz 解压时头部错误被吞为 failed=1，改为抛出 IOException 与列表行为一致。
+- [x] 构建与单测：`:app:testDebugUnitTest` 179 通过 / 0 失败（18 个测试类），`:app:assembleDebug` 成功，`:app:ktlintCheck` 0 告警；APK 12,786,059 字节；三项在 `--offline` 下通过。
+- [x] 文档同步：README / CHANGELOG / TODO / `docs/DEVICE_VERIFICATION.md` 第 17、18、19 节 / `docs/ENGINEERING.md`；版本号 0.0.2 → 0.0.3（versionCode 2 → 3）。
+- 说明：RAR 未落地（junrar / UnRAR 许可非宽松，无宽松许可纯 Java 实现）；分卷压缩包、压缩取消与字节级进度留待后续。
+
 ## 已完成（0.0.2 本轮）
 
 - [x] 存储分析：新增 `StorageAnalyzer` 聚合（类型占用、顶层文件夹桶含根目录直属文件桶、大文件排行与截断上限）与 3 个 `StorageAnalyzerTest` 单测；新增 `StorageAnalysisScreen`（总览卡、Canvas 环形图、类型列表、文件夹占比条、大文件排行、扫描 / 空态 / 截断提示）与 `AnalysisListScreen`；点击类型 / 文件夹 / 大文件定位到列表或浏览页，删除走既有二次确认并移入回收站，删除后统计自动刷新；首页新增「存储分析」入口卡片；新增 1 个 ViewModel 用例。
@@ -95,14 +105,24 @@
 - [ ] 重命名撤销失败路径：原位置被同名占用的提示、改名后条目被移走或删除的提示，且不破坏现有文件。
 - [ ] 提示条消失后无法撤销、操作进行中点击撤销、界面重建后的行为。
 
+## 本轮（TAR / 压缩流 / 加密创建 / EXIF）需真机验证
+
+> 逐条步骤见 [`docs/DEVICE_VERIFICATION.md`](docs/DEVICE_VERIFICATION.md) 第 17、18、19 节。
+
+- [ ] TAR / tar.gz / tar.bz2 / tar.xz 浏览与解压：条目列表、目录结构还原、符号链接与越界条目跳过、损坏包提示。
+- [ ] 单文件 gz / bz2 / xz：条目名去后缀、大小显示（bz2 / xz 大文件列表耗时）、解压内容完整。
+- [ ] 加密 ZIP / 7z 创建：格式切换后缀联动、密码掩码输入、AES-256 ZIP 与内容加密 7z 的密码往返、留空不加密、失败无残留。
+- [ ] EXIF 方向预览：方向 3 / 6 / 8 竖拍照片正确显示，镜像方向（如可准备）、无 EXIF 不受影响、超大图不 OOM。
+- [ ] 深色模式与横竖屏下新增格式标注、格式胶囊、密码输入框布局正常。
+
 ## 已知限制
 
 - 访问方式为 `MANAGE_EXTERNAL_STORAGE` 直接访问共享存储（非 SAF），上架需说明用途。
-- 单测覆盖 `domain/`、`data/LocalFileSystem` 与 `FilesViewModel` 状态机（169 个），无 Compose UI 自动化测试。
+- 单测覆盖 `domain/`、`data/LocalFileSystem` 与 `FilesViewModel` 状态机（179 个），无 Compose UI 自动化测试。
 - 全盘索引为内存扫描：最多 30,000 个文件、搜索最多返回 200 条，超出截断提示；跳过隐藏目录与根目录 `Android`。
 - 分类为扩展名启发式；下载分类包含 `Download` / `Downloads` 内所有文件（可能与安装包等重复计数）。
 - 回收站仅保留 7 天 / 200 条（应用私有目录），卸载或清除数据即丢失；重命名撤销仅在 Snackbar 展示期间可用（浏览页原位置被占用或源条目丢失时失败；回收站内仅校验清单内重名，恢复时按新名称自动改名）；无跨存储（SD 卡 / U 盘）。
-- 压缩包：支持 ZIP / ZIP64 与加密 ZIP（AES / ZipCrypto）浏览解压、7z 浏览解压（含内容加密）；不支持 RAR / TAR / 分卷与加密 7z 头部（需列表前置密码时走密码弹窗，但未用真实头部加密 7z 样本单测覆盖）；仍不创建加密 ZIP / 7z，压缩进度按条目数推进且不支持中途取消。
+- 压缩包：支持 ZIP / ZIP64 与加密 ZIP（AES / ZipCrypto）、7z（含内容加密）、TAR / tar.gz / tar.bz2 / tar.xz 与单文件 gz / bz2 / xz 浏览解压；可创建 ZIP（可选 AES-256 密码）与 7z（可选内容加密密码）；不支持 RAR（无宽松许可纯 Java 实现）/ 分卷包与头部加密 7z 创建（未用真实头部加密 7z 样本单测覆盖）；bz2 / xz 单文件包列表需完整解压统计大小；压缩进度按条目数推进且不支持中途取消。
 - 存储分析基于全盘内存索引（最多 30,000 文件），统计不含文件夹本身大小，文件数为常规文件数，超出索引上限时统计不完整。
 
 ## 后续版本候选
@@ -110,5 +130,5 @@
 - [ ] SD 卡 / U 盘跨存储操作（需真机实测与多存储卷权限，暂无法纯代码完成）
 - [ ] Compose UI 测试（离线缓存缺少 Robolectric 的 `android-all` 运行时，已缓存的 `ui-test` 1.13.0 与项目 Compose 1.7.8 不匹配，暂无法离线跑通）
 - [ ] 第三方应用打开 / APK 安装的真机实测（打开器结果分支已有 ViewModel 单测兜底）
-- [ ] 预览图片 EXIF 方向纠正与手势缩放（当前仅按 BitmapFactory 默认方向适配显示，可供后续版本评估）
-- [ ] ZIP / 7z 压缩中途取消与字节级进度、加密 ZIP / 7z 创建、RAR / TAR / 分卷包支持（需额外依赖或原生库，评估后决定）
+- [ ] 预览图片手势缩放（EXIF 方向纠正已在 0.0.3 完成）
+- [ ] ZIP / 7z 压缩中途取消与字节级进度、RAR / 分卷包支持（RAR 无宽松许可纯 Java 实现，分卷需额外评估）、头部加密 7z 创建

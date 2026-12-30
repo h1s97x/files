@@ -22,10 +22,10 @@
 
 ## 本地基线（2026-12-31）
 
-- `:app:testDebugUnitTest`：18 个测试类、169 项单元测试全部通过（0 失败 / 0 错误 / 0 跳过）。
-- `:app:assembleDebug`：构建成功，产物 `app/build/outputs/apk/debug/app-debug.apk`（12,715,404 字节）。
+- `:app:testDebugUnitTest`：18 个测试类、179 项单元测试全部通过（0 失败 / 0 错误 / 0 跳过）。
+- `:app:assembleDebug`：构建成功，产物 `app/build/outputs/apk/debug/app-debug.apk`（12,786,059 字节）。
 - `:app:ktlintCheck`：主源码、单测源码与 Kotlin 脚本均通过，0 项告警。
-- 本地命令：`./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck`（未运行 `gradlew --stop`）；本轮新增依赖 zip4j 2.11.5、commons-compress 1.27.1、xz 1.10 均为宽松许可（Apache-2.0 / Public Domain），新增依赖已缓存到本地 Gradle 目录后离线通过。
+- 本地命令：`./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck`（未运行 `gradlew --stop`）；归档依赖 zip4j 2.11.5、commons-compress 1.27.1、xz 1.10 均为宽松许可（Apache-2.0 / Public Domain），0.0.3 新增 androidx.exifinterface 1.3.6（Apache-2.0）；依赖已缓存到本地 Gradle 目录后离线通过。
 
 ## 覆盖率（Kover）
 
@@ -38,7 +38,7 @@
   ```
 
   报告位置：`app/build/reports/kover/htmlDebug/index.html`、`app/build/reports/kover/reportDebug.xml`。报告任务会自动触发该构建变体的单元测试。
-- 基线（2026-12-30，`:app` debug 变体，126 项 JVM 单元测试时测量；新增预览 / 重命名撤销 / 回收站重命名 / ZIP 压缩解压 / 存储分析 / 归档升级用例后未重测覆盖率）：
+- 基线（2026-12-30，`:app` debug 变体，126 项 JVM 单元测试时测量；新增预览 / 重命名撤销 / 回收站重命名 / ZIP 压缩解压 / 存储分析 / 归档升级 / TAR 与压缩流 / 加密创建 / EXIF 用例后未重测覆盖率）：
 
   | 指标 | 已覆盖 / 总数 | 覆盖率 |
   | --- | --- | --- |
