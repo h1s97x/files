@@ -19,7 +19,7 @@ object FileClassifier {
         "log", "json", "xml", "html", "htm", "yaml", "yml", "ini", "conf", "properties",
     )
     private val archiveExt = hashSetOf(
-        "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "iso",
+        "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "tbz2", "tbz", "txz", "iso",
     )
     private val apkExt = hashSetOf("apk", "apks", "xapk")
 

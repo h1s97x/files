@@ -6,14 +6,26 @@ import net.lingala.zip4j.model.enums.CompressionMethod
 import net.lingala.zip4j.model.enums.EncryptionMethod
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
 import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.apache.commons.compress.archivers.tar.TarConstants
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStream
 import java.nio.file.attribute.FileTime
+import java.util.Date
 import java.util.zip.CRC32
 import net.lingala.zip4j.ZipFile as Zip4jFile
 
-/** 单测用压缩包夹具：生成 AES / ZipCrypto ZIP、7z 与手写 ZIP64 结构。 */
+/** 单测用 TAR 包装格式。 */
+enum class TarFixtureCompression { NONE, GZIP, BZIP2, XZ }
+
+/** 单测用压缩包夹具：生成 AES / ZipCrypto ZIP、7z、手写 ZIP64 结构与 TAR / 单文件压缩流。 */
 object ArchiveFixtures {
     fun encryptedZip(
         file: File,
@@ -71,6 +83,83 @@ object ArchiveFixtures {
                 out.closeArchiveEntry()
             }
             out.finish()
+        }
+    }
+
+    fun tar(
+        file: File,
+        entries: List<Pair<String, String?>>,
+        compression: TarFixtureCompression = TarFixtureCompression.NONE,
+    ) {
+        FileOutputStream(file).use { raw ->
+            val wrapped: OutputStream = when (compression) {
+                TarFixtureCompression.NONE -> raw
+                TarFixtureCompression.GZIP -> GzipCompressorOutputStream(raw)
+                TarFixtureCompression.BZIP2 -> BZip2CompressorOutputStream(raw)
+                TarFixtureCompression.XZ -> XZCompressorOutputStream(raw)
+            }
+            wrapped.use { stream ->
+                TarArchiveOutputStream(stream).use { out ->
+                    out.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
+                    entries.forEach { (name, content) ->
+                        val entry = if (content == null) {
+                            TarArchiveEntry(name, TarConstants.LF_DIR)
+                        } else {
+                            TarArchiveEntry(name)
+                        }
+                        entry.setModTime(Date(1_700_000_000_000L))
+                        if (content == null) {
+                            entry.setSize(0L)
+                            out.putArchiveEntry(entry)
+                            out.closeArchiveEntry()
+                        } else {
+                            val bytes = content.toByteArray()
+                            entry.setSize(bytes.size.toLong())
+                            out.putArchiveEntry(entry)
+                            out.write(bytes)
+                            out.closeArchiveEntry()
+                        }
+                    }
+                    out.finish()
+                }
+            }
+        }
+    }
+
+    fun tarWithSymlink(file: File, linkName: String, linkTarget: String, fileName: String, content: String) {
+        FileOutputStream(file).use { raw ->
+            TarArchiveOutputStream(raw).use { out ->
+                val link = TarArchiveEntry(linkName, TarConstants.LF_SYMLINK)
+                link.setLinkName(linkTarget)
+                link.setSize(0L)
+                out.putArchiveEntry(link)
+                out.closeArchiveEntry()
+                val entry = TarArchiveEntry(fileName)
+                val bytes = content.toByteArray()
+                entry.setSize(bytes.size.toLong())
+                out.putArchiveEntry(entry)
+                out.write(bytes)
+                out.closeArchiveEntry()
+                out.finish()
+            }
+        }
+    }
+
+    fun gzip(file: File, content: String) {
+        FileOutputStream(file).use { raw ->
+            GzipCompressorOutputStream(raw).use { out -> out.write(content.toByteArray()) }
+        }
+    }
+
+    fun bzip2(file: File, content: String) {
+        FileOutputStream(file).use { raw ->
+            BZip2CompressorOutputStream(raw).use { out -> out.write(content.toByteArray()) }
+        }
+    }
+
+    fun xz(file: File, content: String) {
+        FileOutputStream(file).use { raw ->
+            XZCompressorOutputStream(raw).use { out -> out.write(content.toByteArray()) }
         }
     }
 

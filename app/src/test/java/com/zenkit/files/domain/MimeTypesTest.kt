@@ -19,6 +19,9 @@ class MimeTypesTest {
         )
         assertEquals(MimeTypes.APK, MimeTypes.of("app-debug.apk"))
         assertEquals(MimeTypes.ZIP, MimeTypes.of("backup.zip"))
+        assertEquals("application/gzip", MimeTypes.of("backup.tgz"))
+        assertEquals("application/x-bzip2", MimeTypes.of("backup.tbz2"))
+        assertEquals("application/x-xz", MimeTypes.of("backup.txz"))
     }
 
     @Test

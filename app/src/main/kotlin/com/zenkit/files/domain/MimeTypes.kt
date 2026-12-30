@@ -80,8 +80,12 @@ object MimeTypes {
         "7z" to "application/x-7z-compressed",
         "tar" to "application/x-tar",
         "gz" to "application/gzip",
+        "tgz" to "application/gzip",
         "bz2" to "application/x-bzip2",
+        "tbz2" to "application/x-bzip2",
+        "tbz" to "application/x-bzip2",
         "xz" to "application/x-xz",
+        "txz" to "application/x-xz",
         "iso" to "application/x-iso9660-image",
         // 安装包
         "apk" to APK,

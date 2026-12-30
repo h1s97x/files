@@ -1,19 +1,36 @@
 package com.zenkit.files.domain
 
 import net.lingala.zip4j.exception.ZipException
+import net.lingala.zip4j.model.ZipParameters
+import net.lingala.zip4j.model.enums.AesKeyStrength
+import net.lingala.zip4j.model.enums.CompressionMethod
+import net.lingala.zip4j.model.enums.EncryptionMethod
 import org.apache.commons.compress.PasswordRequiredException
+import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
+import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 import org.tukaani.xz.CorruptedInputException
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.RandomAccessFile
+import java.nio.file.attribute.FileTime
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import net.lingala.zip4j.ZipFile as Zip4jFile
+import net.lingala.zip4j.io.outputstream.ZipOutputStream as Zip4jOutputStream
 
-enum class ArchiveFormat { ZIP, SEVEN_Z }
+enum class ArchiveFormat { ZIP, SEVEN_Z, TAR, TAR_GZ, TAR_BZ2, TAR_XZ, GZIP, BZIP2, XZ }
+
+enum class CompressFormat { ZIP, SEVEN_Z }
 
 data class ZipEntryInfo(
     val name: String,
@@ -50,25 +67,33 @@ class ArchivePasswordException(
 ) : IOException(if (wrong) "密码错误" else "需要密码", cause)
 
 /**
- * 压缩包读取、解压与 ZIP 压缩。
- * - ZIP：支持标准 / ZIP64、ZipCrypto 与 AES 加密读取（zip4j，Apache-2.0）。
- * - 7z：支持浏览与解压（commons-compress Apache-2.0 + xz 公有领域）。
- * 解压时阻止路径穿越（zip slip），不安全条目跳过。
+ * 压缩包读取、解压与压缩创建。
+ * - ZIP：支持标准 / ZIP64、ZipCrypto 与 AES 加密读取；创建未加密 ZIP 或 AES-256 加密 ZIP（zip4j，Apache-2.0）。
+ * - 7z：支持浏览、解压与创建（可选内容加密；commons-compress Apache-2.0 + xz 公有领域）。
+ * - TAR / TAR.GZ / TAR.BZ2 / TAR.XZ 与单文件 GZ / BZ2 / XZ：支持浏览和解压（commons-compress）。
+ * 解压时阻止路径穿越（zip slip），不安全条目与符号链接条目跳过。
  */
 object ZipArchive {
     const val MAX_ENTRIES = 2000
     private const val BUFFER_SIZE = 16 * 1024
+    private const val TAR_MAGIC_OFFSET = 257
     private val SEVEN_Z_MAGIC = byteArrayOf(0x37, 0x7A, 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C)
+    private val XZ_MAGIC = byteArrayOf(0xFD.toByte(), 0x37, 0x7A, 0x58, 0x5A, 0x00)
+    private val SUPPORTED_EXT = setOf("zip", "7z", "tar", "gz", "tgz", "bz2", "tbz2", "tbz", "xz", "txz")
+    private val USTAR_MAGIC = "ustar".toByteArray(Charsets.US_ASCII)
 
     fun isSupportedName(name: String): Boolean =
-        FileClassifier.extensionOf(name) in setOf("zip", "7z")
+        FileClassifier.extensionOf(name) in SUPPORTED_EXT
 
     fun list(archivePath: String, limit: Int = MAX_ENTRIES, password: String? = null): ArchiveListing {
         val file = File(archivePath)
         val effectivePassword = password?.takeIf { it.isNotEmpty() }
-        return when (formatOf(file)) {
+        return when (val format = formatOf(file)) {
             ArchiveFormat.ZIP -> listZip(file, limit, effectivePassword)
             ArchiveFormat.SEVEN_Z -> listSevenZ(file, limit, effectivePassword)
+            ArchiveFormat.TAR, ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_XZ ->
+                listTar(file, limit, format)
+            ArchiveFormat.GZIP, ArchiveFormat.BZIP2, ArchiveFormat.XZ -> listCompressed(file, limit, format)
         }
     }
 
@@ -141,6 +166,60 @@ object ZipArchive {
         }
     }
 
+    private fun listTar(file: File, limit: Int, format: ArchiveFormat): ArchiveListing {
+        val entries = ArrayList<ZipEntryInfo>()
+        var truncated = false
+        openTarStream(file, format).use { tar ->
+            while (true) {
+                val entry = tar.nextEntry ?: break
+                if (entries.size >= limit) {
+                    truncated = true
+                    break
+                }
+                val name = entry.name
+                val directory = entry.isDirectory
+                entries.add(
+                    ZipEntryInfo(
+                        name = name,
+                        isDirectory = directory,
+                        size = if (directory) 0L else entry.size.coerceAtLeast(0L),
+                        compressedSize = 0L,
+                        modifiedTime = entry.modTime?.time ?: 0L,
+                        isSafe = !isUnsafeTarLink(entry) && isSafeEntryName(name),
+                    ),
+                )
+            }
+        }
+        return ArchiveListing(
+            entries = entries,
+            truncated = truncated,
+            encrypted = false,
+            format = format,
+        )
+    }
+
+    private fun listCompressed(file: File, limit: Int, format: ArchiveFormat): ArchiveListing {
+        val name = compressedEntryName(file, compressedSuffix(format))
+        val size = if (format == ArchiveFormat.GZIP) {
+            openCompressedStream(file, format).use { input -> input.read() }
+            gzipSize(file)
+        } else {
+            countDecompressedStream(file, format)
+        }
+        if (limit <= 0) {
+            return ArchiveListing(entries = emptyList(), truncated = true, format = format)
+        }
+        val entry = ZipEntryInfo(
+            name = name,
+            isDirectory = false,
+            size = size,
+            compressedSize = file.length().coerceAtLeast(0L),
+            modifiedTime = file.lastModified().coerceAtLeast(0L),
+            isSafe = isSafeEntryName(name),
+        )
+        return ArchiveListing(entries = listOf(entry), truncated = false, format = format)
+    }
+
     /** 拒绝绝对路径、盘符路径与包含 `..` 分段的条目名。 */
     fun isSafeEntryName(name: String): Boolean {
         if (name.isEmpty() || name.indexOf('\u0000') >= 0) return false
@@ -165,9 +244,13 @@ object ZipArchive {
     ): ExtractSummary {
         val file = File(archivePath)
         val effectivePassword = password?.takeIf { it.isNotEmpty() }
-        return when (formatOf(file)) {
+        return when (val format = formatOf(file)) {
             ArchiveFormat.ZIP -> extractZip(file, destDir, effectivePassword, onProgress)
             ArchiveFormat.SEVEN_Z -> extractSevenZ(file, destDir, effectivePassword, onProgress)
+            ArchiveFormat.TAR, ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_XZ ->
+                extractTar(file, destDir, format, onProgress)
+            ArchiveFormat.GZIP, ArchiveFormat.BZIP2, ArchiveFormat.XZ ->
+                extractCompressed(file, destDir, format, onProgress)
         }
     }
 
@@ -318,6 +401,197 @@ object ZipArchive {
         }
     }
 
+    private fun extractTar(
+        file: File,
+        destDir: String,
+        format: ArchiveFormat,
+        onProgress: (done: Int, total: Int, name: String) -> Unit,
+    ): ExtractSummary {
+        val total = countTarEntries(file, format)
+        openTarStream(file, format).use { tar ->
+            val dest = openDestRoot(destDir)
+            var files = 0
+            var dirs = 0
+            var skipped = 0
+            var failed = 0
+            var index = 0
+            val buffer = ByteArray(BUFFER_SIZE)
+            while (true) {
+                val entry = tar.nextEntry ?: break
+                index++
+                val name = entry.name
+                if (isUnsafeTarLink(entry) || !isSafeEntryName(name)) {
+                    skipped++
+                    onProgress(index, total, name)
+                    continue
+                }
+                val target = dest.resolve(name)
+                if (target == null) {
+                    skipped++
+                    onProgress(index, total, name)
+                    continue
+                }
+                try {
+                    if (entry.isDirectory) {
+                        if (!target.exists() && !target.mkdirs()) throw IOException("mkdir failed")
+                        dirs++
+                    } else {
+                        val parent = target.parentFile
+                        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                            throw IOException("mkdir failed")
+                        }
+                        FileOutputStream(target).use { output ->
+                            copyStream(tar, output, buffer)
+                        }
+                        files++
+                    }
+                } catch (_: IOException) {
+                    runCatching { if (!entry.isDirectory) target.delete() }
+                    failed++
+                } catch (_: SecurityException) {
+                    runCatching { if (!entry.isDirectory) target.delete() }
+                    failed++
+                }
+                onProgress(index, total, name)
+            }
+            return ExtractSummary(
+                extractedFiles = files,
+                extractedDirs = dirs,
+                skippedUnsafe = skipped,
+                failed = failed,
+            )
+        }
+    }
+
+    private fun extractCompressed(
+        file: File,
+        destDir: String,
+        format: ArchiveFormat,
+        onProgress: (done: Int, total: Int, name: String) -> Unit,
+    ): ExtractSummary {
+        val name = compressedEntryName(file, compressedSuffix(format))
+        val dest = openDestRoot(destDir)
+        if (!isSafeEntryName(name)) {
+            onProgress(1, 1, name)
+            return ExtractSummary(extractedFiles = 0, extractedDirs = 0, skippedUnsafe = 1, failed = 0)
+        }
+        val target = dest.resolve(name)
+        if (target == null) {
+            onProgress(1, 1, name)
+            return ExtractSummary(extractedFiles = 0, extractedDirs = 0, skippedUnsafe = 1, failed = 0)
+        }
+        val buffer = ByteArray(BUFFER_SIZE)
+        openCompressedStream(file, format).use { input ->
+            return try {
+                val parent = target.parentFile
+                if (parent != null && !parent.exists() && !parent.mkdirs()) throw IOException("mkdir failed")
+                FileOutputStream(target).use { output ->
+                    copyStream(input, output, buffer)
+                }
+                onProgress(1, 1, name)
+                ExtractSummary(extractedFiles = 1, extractedDirs = 0, skippedUnsafe = 0, failed = 0)
+            } catch (_: IOException) {
+                runCatching { target.delete() }
+                onProgress(1, 1, name)
+                ExtractSummary(extractedFiles = 0, extractedDirs = 0, skippedUnsafe = 0, failed = 1)
+            } catch (_: SecurityException) {
+                runCatching { target.delete() }
+                onProgress(1, 1, name)
+                ExtractSummary(extractedFiles = 0, extractedDirs = 0, skippedUnsafe = 0, failed = 1)
+            }
+        }
+    }
+
+    private fun isUnsafeTarLink(entry: TarArchiveEntry): Boolean =
+        entry.isSymbolicLink || entry.isLink || entry.isCharacterDevice || entry.isBlockDevice || entry.isFIFO
+
+    private fun countTarEntries(file: File, format: ArchiveFormat): Int {
+        openTarStream(file, format).use { tar ->
+            var count = 0
+            while (tar.nextEntry != null) count++
+            return count
+        }
+    }
+
+    private fun compressedSuffix(format: ArchiveFormat): String = when (format) {
+        ArchiveFormat.GZIP -> ".gz"
+        ArchiveFormat.BZIP2 -> ".bz2"
+        ArchiveFormat.XZ -> ".xz"
+        else -> ""
+    }
+
+    private fun compressedEntryName(file: File, suffix: String): String {
+        val name = file.name
+        if (suffix.isNotEmpty() && name.length > suffix.length && name.endsWith(suffix, ignoreCase = true)) {
+            return name.dropLast(suffix.length)
+        }
+        val dot = name.lastIndexOf('.')
+        return if (dot > 0) name.substring(0, dot) else name
+    }
+
+    private fun gzipSize(file: File): Long = runCatching {
+        RandomAccessFile(file, "r").use { raf ->
+            val length = raf.length()
+            if (length < 4L) return@use 0L
+            raf.seek(length - 4L)
+            val bytes = ByteArray(4)
+            raf.readFully(bytes)
+            (bytes[0].toLong() and 0xFF) or
+                ((bytes[1].toLong() and 0xFF) shl 8) or
+                ((bytes[2].toLong() and 0xFF) shl 16) or
+                ((bytes[3].toLong() and 0xFF) shl 24)
+        }
+    }.getOrDefault(0L)
+
+    private fun countDecompressedStream(file: File, format: ArchiveFormat): Long =
+        openCompressedStream(file, format).use { input ->
+            val buffer = ByteArray(BUFFER_SIZE)
+            var total = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+            }
+            total
+        }
+
+    private fun openCompressedStream(file: File, format: ArchiveFormat): InputStream {
+        val raw = FileInputStream(file)
+        return try {
+            when (format) {
+                ArchiveFormat.GZIP -> GzipCompressorInputStream(raw, true)
+                ArchiveFormat.BZIP2 -> BZip2CompressorInputStream(raw, true)
+                ArchiveFormat.XZ -> XZCompressorInputStream(raw, true)
+                else -> throw IOException("不是单文件压缩格式：$format")
+            }
+        } catch (e: IOException) {
+            runCatching { raw.close() }
+            throw e
+        }
+    }
+
+    private fun openTarStream(file: File, format: ArchiveFormat): TarArchiveInputStream {
+        val raw = FileInputStream(file)
+        val decoded: InputStream = try {
+            when (format) {
+                ArchiveFormat.TAR -> raw
+                ArchiveFormat.TAR_GZ -> GzipCompressorInputStream(raw, true)
+                ArchiveFormat.TAR_BZ2 -> BZip2CompressorInputStream(raw, true)
+                ArchiveFormat.TAR_XZ -> XZCompressorInputStream(raw, true)
+                else -> throw IOException("不是 TAR 归档格式：$format")
+            }
+        } catch (e: IOException) {
+            runCatching { raw.close() }
+            throw e
+        }
+        return try {
+            TarArchiveInputStream(decoded)
+        } catch (e: IOException) {
+            runCatching { decoded.close() }
+            throw e
+        }
+    }
+
     private fun openZip(file: File, password: String?): Zip4jFile {
         val probe = Zip4jFile(file)
         val valid = try {
@@ -376,18 +650,62 @@ object ZipArchive {
     private fun normalizeZipTime(raw: Long): Long = if (raw in 1 until 10_000_000_000L) raw * 1000L else raw
 
     private fun formatOf(file: File): ArchiveFormat {
-        if (FileClassifier.extensionOf(file.name) == "7z") return ArchiveFormat.SEVEN_Z
-        if (file.isFile) {
-            val header = ByteArray(SEVEN_Z_MAGIC.size)
-            val read = runCatching {
-                FileInputStream(file).use { input -> input.read(header) }
-            }.getOrDefault(-1)
-            if (read == SEVEN_Z_MAGIC.size && header.contentEquals(SEVEN_Z_MAGIC)) return ArchiveFormat.SEVEN_Z
+        val lower = file.name.lowercase()
+        val ext = FileClassifier.extensionOf(lower)
+        return when {
+            ext == "7z" -> ArchiveFormat.SEVEN_Z
+            lower.endsWith(".tar.gz") || ext == "tgz" -> ArchiveFormat.TAR_GZ
+            lower.endsWith(".tar.bz2") || lower.endsWith(".tar.bz") || ext == "tbz2" || ext == "tbz" ->
+                ArchiveFormat.TAR_BZ2
+            lower.endsWith(".tar.xz") || ext == "txz" -> ArchiveFormat.TAR_XZ
+            ext == "tar" -> ArchiveFormat.TAR
+            ext == "gz" -> if (containsTar(file, ArchiveFormat.GZIP)) ArchiveFormat.TAR_GZ else ArchiveFormat.GZIP
+            ext == "bz2" -> if (containsTar(file, ArchiveFormat.BZIP2)) ArchiveFormat.TAR_BZ2 else ArchiveFormat.BZIP2
+            ext == "xz" -> if (containsTar(file, ArchiveFormat.XZ)) ArchiveFormat.TAR_XZ else ArchiveFormat.XZ
+            else -> sniffByMagic(file) ?: ArchiveFormat.ZIP
         }
-        return ArchiveFormat.ZIP
     }
 
-    private fun copyStream(input: java.io.InputStream, output: java.io.OutputStream, buffer: ByteArray) {
+    private fun sniffByMagic(file: File): ArchiveFormat? {
+        if (!file.isFile) return null
+        val header = ByteArray(6)
+        val read = runCatching {
+            FileInputStream(file).use { input -> input.read(header) }
+        }.getOrDefault(-1)
+        if (read < 2) return null
+        if (read >= SEVEN_Z_MAGIC.size && header.copyOfRange(0, SEVEN_Z_MAGIC.size).contentEquals(SEVEN_Z_MAGIC)) {
+            return ArchiveFormat.SEVEN_Z
+        }
+        if (header[0] == 0x1F.toByte() && header[1] == 0x8B.toByte()) {
+            return if (containsTar(file, ArchiveFormat.GZIP)) ArchiveFormat.TAR_GZ else ArchiveFormat.GZIP
+        }
+        if (read >= 3 && header[0] == 'B'.code.toByte() && header[1] == 'Z'.code.toByte() && header[2] == 'h'.code.toByte()) {
+            return if (containsTar(file, ArchiveFormat.BZIP2)) ArchiveFormat.TAR_BZ2 else ArchiveFormat.BZIP2
+        }
+        if (read >= XZ_MAGIC.size && header.copyOfRange(0, XZ_MAGIC.size).contentEquals(XZ_MAGIC)) {
+            return if (containsTar(file, ArchiveFormat.XZ)) ArchiveFormat.TAR_XZ else ArchiveFormat.XZ
+        }
+        if (hasUstarHeader(FileInputStream(file))) return ArchiveFormat.TAR
+        return null
+    }
+
+    private fun containsTar(file: File, format: ArchiveFormat): Boolean = runCatching {
+        openCompressedStream(file, format).use { input -> hasUstarHeader(input) }
+    }.getOrDefault(false)
+
+    private fun hasUstarHeader(input: InputStream): Boolean = input.use { stream ->
+        val buffer = ByteArray(TAR_MAGIC_OFFSET + USTAR_MAGIC.size)
+        var offset = 0
+        while (offset < buffer.size) {
+            val count = stream.read(buffer, offset, buffer.size - offset)
+            if (count < 0) break
+            offset += count
+        }
+        offset >= buffer.size &&
+            buffer.copyOfRange(TAR_MAGIC_OFFSET, TAR_MAGIC_OFFSET + USTAR_MAGIC.size).contentEquals(USTAR_MAGIC)
+    }
+
+    private fun copyStream(input: InputStream, output: java.io.OutputStream, buffer: ByteArray) {
         while (true) {
             val read = input.read(buffer)
             if (read < 0) break
@@ -419,13 +737,16 @@ object ZipArchive {
     }
 
     /**
-     * 将 [sources]（文件或文件夹，递归）压缩为 ZIP 写入 [archivePath]。
+     * 将 [sources]（文件或文件夹，递归）压缩写入 [archivePath]。
+     * [format] 为 ZIP 或 7z；[password] 非空时创建 AES-256 加密 ZIP 或内容加密 7z（空字符串视为不加密）。
      * 先写入同目录的 `.part` 临时文件，全部成功后再改名，失败时清理临时文件并抛出异常。
      * 目标压缩包位于源目录内时不会被压缩进自身；多个同名源条目自动追加 ` (1)` 等后缀。
      */
     fun compress(
         sources: List<String>,
         archivePath: String,
+        format: CompressFormat = CompressFormat.ZIP,
+        password: String? = null,
         onProgress: (done: Int, total: Int, name: String) -> Unit = { _, _, _ -> },
     ): CompressSummary {
         if (sources.isEmpty()) throw IOException("没有可压缩的条目")
@@ -475,36 +796,144 @@ object ZipArchive {
         }
         if (planned.isEmpty()) throw IOException("没有可压缩的条目")
 
-        var files = 0
-        var dirs = 0
-        val buffer = ByteArray(BUFFER_SIZE)
-        try {
-            ZipOutputStream(FileOutputStream(temp)).use { out ->
-                val total = planned.size
-                for (index in planned.indices) {
-                    val item = planned[index]
-                    val entry = ZipEntry(item.name)
-                    val modified = item.file.lastModified()
-                    if (modified > 0L) entry.time = modified
-                    if (item.isDirectory) {
-                        out.putNextEntry(entry)
-                        out.closeEntry()
-                        dirs++
-                    } else {
-                        out.putNextEntry(entry)
-                        FileInputStream(item.file).use { input ->
-                            copyStream(input, out, buffer)
-                        }
-                        out.closeEntry()
-                        files++
-                    }
-                    onProgress(index + 1, total, item.name)
+        val effectivePassword = password?.takeIf { it.isNotEmpty() }
+        val summary = try {
+            when (format) {
+                CompressFormat.ZIP -> if (effectivePassword == null) {
+                    writePlainZip(temp, planned, onProgress)
+                } else {
+                    writeEncryptedZip(temp, planned, effectivePassword, onProgress)
                 }
+                CompressFormat.SEVEN_Z -> writeSevenZ(temp, planned, effectivePassword, onProgress)
             }
-            if (dest.exists() || !temp.renameTo(dest)) throw IOException("无法写入压缩包：${dest.path}")
         } catch (e: Throwable) {
             temp.delete()
             throw e
+        }
+        if (dest.exists() || !temp.renameTo(dest)) {
+            temp.delete()
+            throw IOException("无法写入压缩包：${dest.path}")
+        }
+        return summary
+    }
+
+    private fun writePlainZip(
+        temp: File,
+        planned: List<PlannedEntry>,
+        onProgress: (done: Int, total: Int, name: String) -> Unit,
+    ): CompressSummary {
+        var files = 0
+        var dirs = 0
+        val buffer = ByteArray(BUFFER_SIZE)
+        ZipOutputStream(FileOutputStream(temp)).use { out ->
+            val total = planned.size
+            for (index in planned.indices) {
+                val item = planned[index]
+                val entry = ZipEntry(item.name)
+                val modified = item.file.lastModified()
+                if (modified > 0L) entry.time = modified
+                out.putNextEntry(entry)
+                if (item.isDirectory) {
+                    out.closeEntry()
+                    dirs++
+                } else {
+                    FileInputStream(item.file).use { input ->
+                        copyStream(input, out, buffer)
+                    }
+                    out.closeEntry()
+                    files++
+                }
+                onProgress(index + 1, total, item.name)
+            }
+        }
+        return CompressSummary(files = files, dirs = dirs)
+    }
+
+    private fun writeEncryptedZip(
+        temp: File,
+        planned: List<PlannedEntry>,
+        password: String,
+        onProgress: (done: Int, total: Int, name: String) -> Unit,
+    ): CompressSummary {
+        var files = 0
+        var dirs = 0
+        val buffer = ByteArray(BUFFER_SIZE)
+        Zip4jOutputStream(FileOutputStream(temp), password.toCharArray()).use { out ->
+            val total = planned.size
+            for (index in planned.indices) {
+                val item = planned[index]
+                val modified = item.file.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
+                val params = ZipParameters().apply {
+                    setFileNameInZip(item.name)
+                    setLastModifiedFileTime(modified)
+                    if (item.isDirectory) {
+                        setCompressionMethod(CompressionMethod.STORE)
+                        setEntrySize(0L)
+                    } else {
+                        setCompressionMethod(CompressionMethod.DEFLATE)
+                        setEncryptFiles(true)
+                        setEncryptionMethod(EncryptionMethod.AES)
+                        setAesKeyStrength(AesKeyStrength.KEY_STRENGTH_256)
+                        setEntrySize(item.file.length())
+                    }
+                }
+                out.putNextEntry(params)
+                if (item.isDirectory) {
+                    dirs++
+                } else {
+                    FileInputStream(item.file).use { input ->
+                        copyStream(input, out, buffer)
+                    }
+                    files++
+                }
+                out.closeEntry()
+                onProgress(index + 1, total, item.name)
+            }
+        }
+        return CompressSummary(files = files, dirs = dirs)
+    }
+
+    private fun writeSevenZ(
+        temp: File,
+        planned: List<PlannedEntry>,
+        password: String?,
+        onProgress: (done: Int, total: Int, name: String) -> Unit,
+    ): CompressSummary {
+        var files = 0
+        var dirs = 0
+        val output = if (password == null) {
+            SevenZOutputFile(temp)
+        } else {
+            SevenZOutputFile(temp, password.toCharArray())
+        }
+        output.use { out ->
+            val total = planned.size
+            for (index in planned.indices) {
+                val item = planned[index]
+                val entry = SevenZArchiveEntry()
+                entry.setName(item.name)
+                if (item.isDirectory) {
+                    entry.setDirectory(true)
+                    entry.setHasStream(false)
+                    out.putArchiveEntry(entry)
+                    out.closeArchiveEntry()
+                    dirs++
+                } else {
+                    entry.setDirectory(false)
+                    entry.setHasStream(true)
+                    entry.setSize(item.file.length())
+                    val modified = item.file.lastModified()
+                    if (modified > 0L) entry.setLastModifiedTime(FileTime.fromMillis(modified))
+                    out.putArchiveEntry(entry)
+                    FileInputStream(item.file).use { input ->
+                        out.write(input)
+                    }
+                    out.closeArchiveEntry()
+                    files++
+                }
+                onProgress(index + 1, total, item.name)
+            }
+            out.finish()
         }
         return CompressSummary(files = files, dirs = dirs)
     }

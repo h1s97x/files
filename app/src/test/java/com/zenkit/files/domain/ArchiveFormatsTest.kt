@@ -21,12 +21,22 @@ class ArchiveFormatsTest {
     }
 
     @Test
-    fun supportsZipAndSevenZNames() {
+    fun supportsArchiveNames() {
         assertTrue(ZipArchive.isSupportedName("a.zip"))
         assertTrue(ZipArchive.isSupportedName("A.ZIP"))
         assertTrue(ZipArchive.isSupportedName("b.7z"))
+        assertTrue(ZipArchive.isSupportedName("c.tar"))
+        assertTrue(ZipArchive.isSupportedName("c.tar.gz"))
+        assertTrue(ZipArchive.isSupportedName("c.tgz"))
+        assertTrue(ZipArchive.isSupportedName("c.tar.bz2"))
+        assertTrue(ZipArchive.isSupportedName("c.tbz2"))
+        assertTrue(ZipArchive.isSupportedName("c.tbz"))
+        assertTrue(ZipArchive.isSupportedName("c.tar.xz"))
+        assertTrue(ZipArchive.isSupportedName("c.txz"))
+        assertTrue(ZipArchive.isSupportedName("c.gz"))
+        assertTrue(ZipArchive.isSupportedName("c.bz2"))
+        assertTrue(ZipArchive.isSupportedName("c.xz"))
         assertFalse(ZipArchive.isSupportedName("c.rar"))
-        assertFalse(ZipArchive.isSupportedName("d.tar.gz"))
         assertFalse(ZipArchive.isSupportedName("zip"))
     }
 
@@ -214,6 +224,254 @@ class ArchiveFormatsTest {
         assertEquals(1, summary.extractedFiles)
         assertEquals(0, summary.failed)
         assertEquals("seven-content", File(dest, "note.txt").readText())
+    }
+
+    @Test
+    fun listsAndExtractsTarArchive() = withTempDir { dir ->
+        val archive = File(dir, "bundle.tar")
+        ArchiveFixtures.tar(
+            archive,
+            listOf(
+                "docs/" to null,
+                "docs/a.txt" to "alpha",
+                "docs/sub/b.txt" to "beta",
+            ),
+        )
+        val listing = ZipArchive.list(archive.path)
+        assertEquals(ArchiveFormat.TAR, listing.format)
+        assertFalse(listing.encrypted)
+        assertFalse(listing.truncated)
+        assertEquals(listOf("docs/", "docs/a.txt", "docs/sub/b.txt"), listing.entries.map { it.name })
+        assertTrue(listing.entries.first().isDirectory)
+        assertEquals("alpha".length.toLong(), listing.entries[1].size)
+        assertTrue(listing.entries[1].modifiedTime > 0L)
+        assertTrue(listing.entries.all { it.isSafe })
+
+        val limited = ZipArchive.list(archive.path, limit = 2)
+        assertEquals(2, limited.entries.size)
+        assertTrue(limited.truncated)
+
+        val dest = File(dir, "out")
+        val progress = ArrayList<String>()
+        val summary = ZipArchive.extract(archive.path, dest.path) { done, total, name ->
+            progress += "$done/$total:$name"
+        }
+        assertEquals(2, summary.extractedFiles)
+        assertEquals(1, summary.extractedDirs)
+        assertEquals(0, summary.failed)
+        assertEquals(0, summary.skippedUnsafe)
+        assertEquals("alpha", File(dest, "docs/a.txt").readText())
+        assertEquals("beta", File(dest, "docs/sub/b.txt").readText())
+        assertEquals(
+            listOf("1/3:docs/", "2/3:docs/a.txt", "3/3:docs/sub/b.txt"),
+            progress,
+        )
+    }
+
+    @Test
+    fun blocksUnsafeTarEntriesAndSymlinks() = withTempDir { dir ->
+        val archive = File(dir, "evil.tar")
+        ArchiveFixtures.tar(
+            archive,
+            listOf(
+                "../escape.txt" to "bad",
+                "safe/ok.txt" to "ok",
+            ),
+        )
+        val listing = ZipArchive.list(archive.path)
+        assertFalse(listing.entries[0].isSafe)
+        assertTrue(listing.entries[1].isSafe)
+
+        val dest = File(dir, "dest")
+        val progress = ArrayList<Pair<Int, Int>>()
+        val summary = ZipArchive.extract(archive.path, dest.path) { done, total, _ ->
+            progress += done to total
+        }
+        assertEquals(1, summary.extractedFiles)
+        assertEquals(1, summary.skippedUnsafe)
+        assertEquals(0, summary.failed)
+        assertEquals("ok", File(dest, "safe/ok.txt").readText())
+        assertFalse(File(dir, "escape.txt").exists())
+        assertEquals(listOf(1 to 2, 2 to 2), progress)
+
+        val linkArchive = File(dir, "link.tar")
+        ArchiveFixtures.tarWithSymlink(linkArchive, "link.txt", "../../etc/passwd", "ok.txt", "fine")
+        val linkListing = ZipArchive.list(linkArchive.path)
+        assertFalse(linkListing.entries[0].isSafe)
+        assertTrue(linkListing.entries[1].isSafe)
+        val linkDest = File(dir, "link-out")
+        val linkSummary = ZipArchive.extract(linkArchive.path, linkDest.path)
+        assertEquals(1, linkSummary.extractedFiles)
+        assertEquals(1, linkSummary.skippedUnsafe)
+        assertFalse(File(linkDest, "link.txt").exists())
+        assertEquals("fine", File(linkDest, "ok.txt").readText())
+    }
+
+    @Test
+    fun listsAndExtractsCompressedTarArchives() = withTempDir { dir ->
+        val cases = listOf(
+            Triple("bundle.tar.gz", TarFixtureCompression.GZIP, ArchiveFormat.TAR_GZ),
+            Triple("bundle.tgz", TarFixtureCompression.GZIP, ArchiveFormat.TAR_GZ),
+            Triple("bundle.tar.bz2", TarFixtureCompression.BZIP2, ArchiveFormat.TAR_BZ2),
+            Triple("bundle.tbz2", TarFixtureCompression.BZIP2, ArchiveFormat.TAR_BZ2),
+            Triple("bundle.tbz", TarFixtureCompression.BZIP2, ArchiveFormat.TAR_BZ2),
+            Triple("bundle.tar.xz", TarFixtureCompression.XZ, ArchiveFormat.TAR_XZ),
+            Triple("bundle.txz", TarFixtureCompression.XZ, ArchiveFormat.TAR_XZ),
+        )
+        for ((name, compression, format) in cases) {
+            val archive = File(dir, name)
+            ArchiveFixtures.tar(
+                archive,
+                listOf("docs/" to null, "docs/a.txt" to "alpha"),
+                compression,
+            )
+            val listing = ZipArchive.list(archive.path)
+            assertEquals(format, listing.format)
+            assertEquals(listOf("docs/", "docs/a.txt"), listing.entries.map { it.name })
+            val dest = File(dir, "$name.out")
+            val summary = ZipArchive.extract(archive.path, dest.path)
+            assertEquals(1, summary.extractedFiles)
+            assertEquals(1, summary.extractedDirs)
+            assertEquals(0, summary.failed)
+            assertEquals("alpha", File(dest, "docs/a.txt").readText())
+        }
+    }
+
+    @Test
+    fun listsAndExtractsSingleFileCompressedArchives() = withTempDir { dir ->
+        val content = "single-payload-数据"
+        val gz = File(dir, "note.txt.gz")
+        ArchiveFixtures.gzip(gz, content)
+        val bz = File(dir, "note.txt.bz2")
+        ArchiveFixtures.bzip2(bz, content)
+        val xz = File(dir, "note.txt.xz")
+        ArchiveFixtures.xz(xz, content)
+        val cases = listOf(gz to ArchiveFormat.GZIP, bz to ArchiveFormat.BZIP2, xz to ArchiveFormat.XZ)
+        for ((archive, format) in cases) {
+            val listing = ZipArchive.list(archive.path)
+            assertEquals(format, listing.format)
+            assertFalse(listing.encrypted)
+            val entry = listing.entries.single()
+            assertEquals("note.txt", entry.name)
+            assertEquals(content.toByteArray().size.toLong(), entry.size)
+            assertTrue(entry.isSafe)
+
+            val dest = File(dir, "${archive.name}.out")
+            val progress = ArrayList<String>()
+            val summary = ZipArchive.extract(archive.path, dest.path) { done, total, name ->
+                progress += "$done/$total:$name"
+            }
+            assertEquals(1, summary.extractedFiles)
+            assertEquals(0, summary.failed)
+            assertEquals(content, File(dest, "note.txt").readText())
+            assertEquals(listOf("1/1:note.txt"), progress)
+        }
+    }
+
+    @Test
+    fun rejectsCorruptTarAndCompressedArchives() = withTempDir { dir ->
+        listOf("broken.tar.gz", "broken.gz", "broken.bz2", "broken.xz").forEach { name ->
+            val archive = File(dir, name)
+            archive.writeText("not an archive")
+            assertFailsWith<IOException> { ZipArchive.list(archive.path) }
+            assertFailsWith<IOException> { ZipArchive.extract(archive.path, File(dir, "$name.out").path) }
+        }
+    }
+
+    @Test
+    fun createsEncryptedZipWithDirectories() = withTempDir { dir ->
+        val folder = File(dir, "data").apply { mkdirs() }
+        File(folder, "a.txt").writeText("alpha")
+        File(folder, "sub").mkdirs()
+        File(folder, "sub/b.txt").writeText("beta")
+        val encrypted = File(dir, "secret.zip")
+        val progress = ArrayList<Pair<Int, Int>>()
+        val summary = ZipArchive.compress(listOf(folder.path), encrypted.path, password = "pw-123") { done, total, _ ->
+            progress += done to total
+        }
+        assertEquals(2, summary.files)
+        assertEquals(2, summary.dirs)
+        assertFalse(File(dir, "secret.zip.part").exists())
+        assertEquals(listOf(1 to 4, 2 to 4, 3 to 4, 4 to 4), progress)
+
+        val missing = assertFailsWith<ArchivePasswordException> { ZipArchive.list(encrypted.path) }
+        assertFalse(missing.wrong)
+        val listing = ZipArchive.list(encrypted.path, password = "pw-123")
+        assertTrue(listing.encrypted)
+        assertEquals(ArchiveFormat.ZIP, listing.format)
+        assertEquals(
+            listOf("data/", "data/a.txt", "data/sub/", "data/sub/b.txt"),
+            listing.entries.map { it.name },
+        )
+
+        val dest = File(dir, "out")
+        val extracted = ZipArchive.extract(encrypted.path, dest.path, password = "pw-123")
+        assertEquals(2, extracted.extractedFiles)
+        assertEquals(2, extracted.extractedDirs)
+        assertEquals(0, extracted.failed)
+        assertEquals("alpha", File(dest, "data/a.txt").readText())
+        assertEquals("beta", File(dest, "data/sub/b.txt").readText())
+
+        val wrong = assertFailsWith<ArchivePasswordException> {
+            ZipArchive.extract(encrypted.path, File(dir, "bad").path, password = "nope")
+        }
+        assertTrue(wrong.wrong)
+        assertFalse(File(dir, "bad/data/a.txt").exists())
+    }
+
+    @Test
+    fun compressWithBlankPasswordStaysUnencrypted() = withTempDir { dir ->
+        val source = File(dir, "a.txt").apply { writeText("alpha") }
+        val archive = File(dir, "plain.zip")
+        ZipArchive.compress(listOf(source.path), archive.path, password = "")
+        val listing = ZipArchive.list(archive.path)
+        assertFalse(listing.encrypted)
+        val dest = File(dir, "out")
+        val summary = ZipArchive.extract(archive.path, dest.path)
+        assertEquals(1, summary.extractedFiles)
+        assertEquals("alpha", File(dest, "a.txt").readText())
+    }
+
+    @Test
+    fun createsPlainAndEncryptedSevenZArchives() = withTempDir { dir ->
+        val folder = File(dir, "data").apply { mkdirs() }
+        File(folder, "a.txt").writeText("alpha")
+        File(folder, "sub").mkdirs()
+        File(folder, "sub/b.txt").writeText("beta")
+
+        val plain = File(dir, "plain.7z")
+        val summary = ZipArchive.compress(listOf(folder.path), plain.path, format = CompressFormat.SEVEN_Z)
+        assertEquals(2, summary.files)
+        assertEquals(2, summary.dirs)
+        val listing = ZipArchive.list(plain.path)
+        assertEquals(ArchiveFormat.SEVEN_Z, listing.format)
+        val dest = File(dir, "plain-out")
+        val extracted = ZipArchive.extract(plain.path, dest.path)
+        assertEquals(2, extracted.extractedFiles)
+        assertEquals(2, extracted.extractedDirs)
+        assertEquals("alpha", File(dest, "data/a.txt").readText())
+        assertEquals("beta", File(dest, "data/sub/b.txt").readText())
+
+        val encrypted = File(dir, "secret.7z")
+        ZipArchive.compress(listOf(folder.path), encrypted.path, format = CompressFormat.SEVEN_Z, password = "pw-123")
+        val encListing = ZipArchive.list(encrypted.path)
+        assertEquals(ArchiveFormat.SEVEN_Z, encListing.format)
+        assertEquals(
+            listOf("data/", "data/a.txt", "data/sub/", "data/sub/b.txt"),
+            encListing.entries.map { it.name },
+        )
+        val missing = assertFailsWith<ArchivePasswordException> {
+            ZipArchive.extract(encrypted.path, File(dir, "enc-missing").path)
+        }
+        assertFalse(missing.wrong)
+        val wrong = assertFailsWith<ArchivePasswordException> {
+            ZipArchive.extract(encrypted.path, File(dir, "enc-wrong").path, password = "bad")
+        }
+        assertTrue(wrong.wrong)
+        val encDest = File(dir, "enc-out")
+        val encExtracted = ZipArchive.extract(encrypted.path, encDest.path, password = "pw-123")
+        assertEquals(2, encExtracted.extractedFiles)
+        assertEquals("beta", File(encDest, "data/sub/b.txt").readText())
     }
 
     @Test
