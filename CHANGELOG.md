@@ -8,6 +8,9 @@ The format is based on Keep a Changelog.
 
 ### Added
 
+- 内置文本 / 图片预览：点击常见文本（TXT / Markdown / 日志 / 代码 / JSON / XML / CSV 等）或图片（JPG / PNG / GIF / WebP / BMP）直接在应用内全屏预览，不依赖第三方应用；文本自动识别 UTF-8（含 BOM）/ UTF-16 LE / UTF-16 BE / GB18030（兼容 GBK），上限 256 KB 并提示截断，二进制或含过多控制字符时给出提示；图片限制 64 MB、6400 万像素并按最长边 2048 px 降采样解码，GIF 显示首帧；预览页可一键改用「其他应用打开」；详情对话框入口显示为「预览」；成功预览写入「最近打开」。
+- 重命名撤销：重命名成功后 Snackbar 提供「撤销」，把条目从新路径移回原路径，恢复原名称与位置（文件与文件夹均支持）；原位置已被占用或改名后的条目已不存在时提示失败原因，撤销与删除 / 粘贴 / 恢复等操作互斥，避免重复触发。
+- 预览与重命名撤销单测：新增 `PreviewTest` 8 个用例（类型识别、采样倍数、UTF-8 / UTF-16 BOM、GB18030 回退、二进制拒绝、截断尾部处理）、3 个预览 ViewModel 用例（文本预览与最近记录、图片预览与其他应用打开、缺失 / 不支持类型）以及重命名撤销 3 个 ViewModel 用例（文件恢复与列表刷新、文件夹恢复、冲突 / 缺失 / 相同路径保护）；单测总数 140 个（16 个测试类）。
 - 第三方应用打开与 APK 安装：点击文件时通过 `FileProvider`（`${applicationId}.fileprovider`）以只读 `content://` URI 交给系统已安装应用打开，按扩展名映射 MIME 类型（`MimeTypes`），无可用应用 / 权限失败时给出 Snackbar 提示；详情对话框新增「打开 / 安装 / 查看压缩包」按钮。
 - 点击 APK 触发系统安装流程：未授予「安装未知应用」时跳转到系统授权页并提示授权后重试；清单新增 `REQUEST_INSTALL_PACKAGES` 权限声明。
 - 外观设置：首页顶栏新增外观入口，可选择主题（跟随系统 / 浅色 / 深色）与字号（小 / 标准 / 大 / 特大），设置通过 `SharedPreferences` 持久化并在启动时恢复；`FilesTheme` 支持叠加字号缩放。
@@ -31,7 +34,7 @@ The format is based on Keep a Changelog.
 
 ### Docs
 
-- 新增 `docs/DEVICE_VERIFICATION.md`：真机 / 模拟器验收步骤（名称对话框、对话框与进度取消、空态权限页、剪贴板与 Snackbar、完整流程触感、动效、刷新错误、TalkBack、第三方打开 / APK 安装、ZIP、回收站、启动扫描）。
+- 新增 `docs/DEVICE_VERIFICATION.md`：真机 / 模拟器验收步骤（名称对话框、对话框与进度取消、空态权限页、剪贴板与 Snackbar、完整流程触感、动效、刷新错误、TalkBack、第三方打开 / APK 安装、ZIP、回收站、启动扫描、内置文本 / 图片预览、重命名撤销）。
 
 ## [0.0.1] - 2026-12-29
 

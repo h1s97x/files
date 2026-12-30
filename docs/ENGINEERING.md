@@ -22,8 +22,8 @@
 
 ## 本地基线（2026-12-30）
 
-- `:app:testDebugUnitTest`：15 个测试类、126 项单元测试全部通过（0 失败 / 0 错误 / 0 跳过）。
-- `:app:assembleDebug`：构建成功，产物 `app/build/outputs/apk/debug/app-debug.apk`。
+- `:app:testDebugUnitTest`：16 个测试类、140 项单元测试全部通过（0 失败 / 0 错误 / 0 跳过）。
+- `:app:assembleDebug`：构建成功，产物 `app/build/outputs/apk/debug/app-debug.apk`（14,021,287 字节）。
 - `:app:ktlintCheck`：主源码、单测源码与 Kotlin 脚本均通过，0 项告警。
 - 本地命令：`./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck`（未运行 `gradlew --stop`）。
 
@@ -38,7 +38,7 @@
   ```
 
   报告位置：`app/build/reports/kover/htmlDebug/index.html`、`app/build/reports/kover/reportDebug.xml`。报告任务会自动触发该构建变体的单元测试。
-- 基线（2026-12-30，`:app` debug 变体，126 项 JVM 单元测试）：
+- 基线（2026-12-30，`:app` debug 变体，126 项 JVM 单元测试时测量；新增预览 / 重命名撤销用例后未重测覆盖率）：
 
   | 指标 | 已覆盖 / 总数 | 覆盖率 |
   | --- | --- | --- |
