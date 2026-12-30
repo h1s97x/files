@@ -257,6 +257,13 @@
     <string name="archive_extracting">正在解压…</string>
     <string name="archive_format_zip">ZIP / ZIP64</string>
     <string name="archive_format_7z">7z</string>
+    <string name="archive_format_tar">TAR</string>
+    <string name="archive_format_tar_gz">TAR.GZ</string>
+    <string name="archive_format_tar_bz2">TAR.BZ2</string>
+    <string name="archive_format_tar_xz">TAR.XZ</string>
+    <string name="archive_format_gz">GZIP</string>
+    <string name="archive_format_bz2">BZIP2</string>
+    <string name="archive_format_xz">XZ</string>
     <string name="archive_encrypted">已加密</string>
     <string name="archive_password_label">压缩包密码</string>
     <string name="archive_password_hint">此压缩包已加密，解压前请输入密码</string>
@@ -265,7 +272,12 @@
     <string name="archive_unlock">解锁并查看</string>
     <string name="archive_target_dir">目标目录：%1$s</string>
     <string name="archive_pick_dir">选择目录</string>
-    <string name="archive_compress_title">压缩为 ZIP</string>
+    <string name="archive_compress_title">创建压缩包</string>
+    <string name="archive_compress_format_label">格式</string>
+    <string name="archive_compress_format_zip">ZIP</string>
+    <string name="archive_compress_format_7z">7z</string>
+    <string name="archive_compress_password_label">密码（可选）</string>
+    <string name="archive_compress_password_hint">留空则不加密；ZIP 使用 AES-256，7z 使用内容加密</string>
     <string name="archive_compress_name_hint">压缩包名称</string>
     <string name="archive_compress_summary">将压缩 %1$d 项</string>
     <string name="archive_compress_confirm">压缩</string>

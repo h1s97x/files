@@ -48,6 +48,7 @@ import kotlinx.coroutines.test.setMain
 import net.lingala.zip4j.model.enums.EncryptionMethod
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -1182,6 +1183,55 @@ class FilesViewModelTest {
             assertFalse(h.vm.state.value.selecting)
             assertTrue(h.vm.state.value.selected.isEmpty())
             awaitUntil { !h.vm.state.value.browser.loading }
+        }
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun compressFormatSwitchRenamesSuffixAndEncryptedSevenZRoundTrips() {
+        val dir = java.nio.file.Files.createTempDirectory("zenkit-compress-format").toFile()
+        val root = com.zenkit.files.domain.PathUtils.normalize(dir.absolutePath)
+        java.io.File(dir, "a.txt").writeText("alpha")
+        val fake = FakeFileSystem().dir(root).file("$root/a.txt", size = 5)
+        vmTest(fs = fake, root = root) { h ->
+            advanceUntilIdle()
+            h.vm.openRoot()
+            awaitUntil { !h.vm.state.value.browser.loading && h.vm.state.value.browser.entries.isNotEmpty() }
+            h.vm.toggleSelect("$root/a.txt")
+            h.vm.requestCompressSelected()
+            var overlay = assertIs<Overlay.Compress>(h.vm.state.value.overlay)
+            assertEquals("a.zip", overlay.archiveName)
+            assertEquals(com.zenkit.files.domain.CompressFormat.ZIP, overlay.format)
+            assertEquals("", overlay.password)
+
+            h.vm.updateCompressFormat(com.zenkit.files.domain.CompressFormat.SEVEN_Z)
+            overlay = assertIs<Overlay.Compress>(h.vm.state.value.overlay)
+            assertEquals("a.7z", overlay.archiveName)
+            assertEquals(com.zenkit.files.domain.CompressFormat.SEVEN_Z, overlay.format)
+            h.vm.updateCompressFormat(com.zenkit.files.domain.CompressFormat.ZIP)
+            assertEquals("a.zip", assertIs<Overlay.Compress>(h.vm.state.value.overlay).archiveName)
+            h.vm.updateCompressFormat(com.zenkit.files.domain.CompressFormat.SEVEN_Z)
+            h.vm.updateCompressPassword("pw-123")
+            assertEquals("pw-123", assertIs<Overlay.Compress>(h.vm.state.value.overlay).password)
+
+            h.vm.submitName("bundle.zip")
+            awaitUntil { h.events.any { it is UiEvent.Compressed } }
+            val event = h.events.filterIsInstance<UiEvent.Compressed>().single()
+            assertEquals("$root/bundle.7z", event.archivePath)
+            val archive = java.io.File(dir, "bundle.7z")
+            assertTrue(archive.exists())
+            val listing = com.zenkit.files.domain.ZipArchive.list(archive.path)
+            assertEquals(com.zenkit.files.domain.ArchiveFormat.SEVEN_Z, listing.format)
+            val missing = assertFailsWith<com.zenkit.files.domain.ArchivePasswordException> {
+                com.zenkit.files.domain.ZipArchive.extract(archive.path, java.io.File(dir, "out").path)
+            }
+            assertFalse(missing.wrong)
+            val dest = java.io.File(dir, "out-ok")
+            val summary = com.zenkit.files.domain.ZipArchive.extract(archive.path, dest.path, password = "pw-123")
+            assertEquals(1, summary.extractedFiles)
+            assertEquals("alpha", java.io.File(dest, "a.txt").readText())
+            assertNull(h.vm.state.value.overlay)
+            assertNull(h.vm.state.value.operation)
         }
         dir.deleteRecursively()
     }

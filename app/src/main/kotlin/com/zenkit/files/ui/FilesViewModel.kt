@@ -18,6 +18,7 @@ import com.zenkit.files.domain.CategoryAnalyzer
 import com.zenkit.files.domain.CategorySummary
 import com.zenkit.files.domain.ClipboardMode
 import com.zenkit.files.domain.ClipboardState
+import com.zenkit.files.domain.CompressFormat
 import com.zenkit.files.domain.CompressSummary
 import com.zenkit.files.domain.ErrorKind
 import com.zenkit.files.domain.ExtractSummary
@@ -110,6 +111,8 @@ sealed interface Overlay {
         val entries: List<FileEntry>,
         val archiveName: String,
         val targetDir: String,
+        val format: CompressFormat = CompressFormat.ZIP,
+        val password: String = "",
         val issue: NameIssue? = null,
     ) : Overlay
 
@@ -745,6 +748,31 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
         }
     }
 
+    fun updateCompressFormat(format: CompressFormat) {
+        _state.update { s ->
+            val overlay = s.overlay as? Overlay.Compress ?: return@update s
+            if (overlay.format == format) return@update s
+            val ext = if (format == CompressFormat.SEVEN_Z) ".7z" else ".zip"
+            val name = overlay.archiveName
+            val lower = name.lowercase()
+            val renamed = when {
+                lower.endsWith(ext) -> name
+                lower.endsWith(".zip") -> name.dropLast(4) + ext
+                lower.endsWith(".7z") -> name.dropLast(3) + ext
+                name.isBlank() -> "archive$ext"
+                else -> name + ext
+            }
+            s.copy(overlay = overlay.copy(format = format, archiveName = renamed, issue = null))
+        }
+    }
+
+    fun updateCompressPassword(rawPassword: String) {
+        _state.update { s ->
+            val overlay = s.overlay as? Overlay.Compress ?: return@update s
+            s.copy(overlay = overlay.copy(password = rawPassword, issue = null))
+        }
+    }
+
     private fun loadPicker(dir: String) {
         val root = PathUtils.normalize(container.storageRoot)
         val candidate = PathUtils.normalize(dir)
@@ -849,10 +877,14 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
     private fun submitCompress(overlay: Overlay.Compress, rawName: String) {
         if (_state.value.operation != null || operationJob?.isActive == true) return
         val trimmed = rawName.trim()
+        val ext = if (overlay.format == CompressFormat.SEVEN_Z) ".7z" else ".zip"
+        val lower = trimmed.lowercase()
         val candidate = when {
             trimmed.isEmpty() -> ""
-            trimmed.lowercase().endsWith(".zip") -> trimmed
-            else -> "$trimmed.zip"
+            lower.endsWith(ext) -> trimmed
+            lower.endsWith(".zip") -> trimmed.dropLast(4) + ext
+            lower.endsWith(".7z") -> trimmed.dropLast(3) + ext
+            else -> trimmed + ext
         }
         val check = PathUtils.validateName(candidate)
         if (check.error != null) {
@@ -898,7 +930,12 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
             var failureKind: ErrorKind? = null
             val summary = try {
                 withContext(Dispatchers.IO) {
-                    ZipArchive.compress(overlay.entries.map { it.path }, archivePath) { done, total, name ->
+                    ZipArchive.compress(
+                        overlay.entries.map { it.path },
+                        archivePath,
+                        format = overlay.format,
+                        password = overlay.password.takeIf { it.isNotEmpty() },
+                    ) { done, total, name ->
                         updateArchiveProgress(done, total, name)
                     }
                 }

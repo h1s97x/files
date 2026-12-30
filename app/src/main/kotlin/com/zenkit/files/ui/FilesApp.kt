@@ -281,6 +281,8 @@ fun FilesApp(
             onPickDir = viewModel::openCompressDestPicker,
             onDismiss = viewModel::dismissOverlay,
             onNameChanged = viewModel::updateCompressName,
+            onFormatChanged = viewModel::updateCompressFormat,
+            onPasswordChanged = viewModel::updateCompressPassword,
         )
 
         is Overlay.DirectoryPicker -> DirectoryPickerDialog(

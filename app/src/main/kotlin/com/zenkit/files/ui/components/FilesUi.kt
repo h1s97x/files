@@ -101,6 +101,7 @@ import com.zenkit.files.data.PreviewContent
 import com.zenkit.files.domain.ArchiveFormat
 import com.zenkit.files.domain.ClipboardMode
 import com.zenkit.files.domain.ClipboardState
+import com.zenkit.files.domain.CompressFormat
 import com.zenkit.files.domain.ErrorKind
 import com.zenkit.files.domain.FileClassifier
 import com.zenkit.files.domain.FileEntry
@@ -1543,6 +1544,13 @@ fun ArchiveDialog(
     val formatLabel = when (listing?.format ?: ArchiveFormat.ZIP) {
         ArchiveFormat.ZIP -> stringResource(R.string.archive_format_zip)
         ArchiveFormat.SEVEN_Z -> stringResource(R.string.archive_format_7z)
+        ArchiveFormat.TAR -> stringResource(R.string.archive_format_tar)
+        ArchiveFormat.TAR_GZ -> stringResource(R.string.archive_format_tar_gz)
+        ArchiveFormat.TAR_BZ2 -> stringResource(R.string.archive_format_tar_bz2)
+        ArchiveFormat.TAR_XZ -> stringResource(R.string.archive_format_tar_xz)
+        ArchiveFormat.GZIP -> stringResource(R.string.archive_format_gz)
+        ArchiveFormat.BZIP2 -> stringResource(R.string.archive_format_bz2)
+        ArchiveFormat.XZ -> stringResource(R.string.archive_format_xz)
     }
     AlertDialog(
         onDismissRequest = { if (!overlay.extracting) onDismiss() },
@@ -1799,7 +1807,7 @@ fun ArchiveDialog(
     )
 }
 
-// ---------- ZIP 压缩与目标目录选择 ----------
+// ---------- 压缩包创建与目标目录选择 ----------
 
 @Composable
 fun CompressDialog(
@@ -1808,9 +1816,11 @@ fun CompressDialog(
     onPickDir: () -> Unit,
     onDismiss: () -> Unit,
     onNameChanged: (String) -> Unit,
+    onFormatChanged: (CompressFormat) -> Unit,
+    onPasswordChanged: (String) -> Unit,
 ) {
     val palette = LocalFilesPalette.current
-    var text by remember(overlay.entries) { mutableStateOf(overlay.archiveName) }
+    var text by remember(overlay.entries, overlay.format) { mutableStateOf(overlay.archiveName) }
     val errorText = nameIssueText(overlay.issue)
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -1863,6 +1873,62 @@ fun CompressDialog(
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.archive_compress_format_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.muted,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AppearancePill(
+                        label = stringResource(R.string.archive_compress_format_zip),
+                        selected = overlay.format == CompressFormat.ZIP,
+                        onClick = { onFormatChanged(CompressFormat.ZIP) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    AppearancePill(
+                        label = stringResource(R.string.archive_compress_format_7z),
+                        selected = overlay.format == CompressFormat.SEVEN_Z,
+                        onClick = { onFormatChanged(CompressFormat.SEVEN_Z) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = overlay.password,
+                    onValueChange = onPasswordChanged,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = {
+                        Text(stringResource(R.string.archive_compress_password_label), color = palette.muted)
+                    },
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = FilesShapes.Inner,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { onConfirm(text) }),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = palette.text,
+                        unfocusedTextColor = palette.text,
+                        cursorColor = palette.accent,
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.hairline,
+                        focusedContainerColor = palette.surfaceAlt,
+                        unfocusedContainerColor = palette.surfaceAlt,
+                    ),
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.archive_compress_password_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                )
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = stringResource(R.string.archive_compress_summary, overlay.entries.size),
