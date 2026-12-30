@@ -176,6 +176,8 @@
     <!-- 操作反馈 -->
     <string name="event_created">已创建文件夹「%1$s」</string>
     <string name="event_renamed">已重命名为「%1$s」</string>
+    <string name="event_rename_undone">已撤销重命名，恢复为「%1$s」</string>
+    <string name="event_rename_undo_failed">撤销重命名失败：%1$s</string>
     <string name="event_deleted">已移到回收站：%1$d 项</string>
     <string name="event_delete_partial">已移到回收站 %1$d 项，%2$d 项失败：%3$s</string>
     <string name="event_undo">撤销</string>

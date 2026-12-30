@@ -106,9 +106,14 @@ sealed interface Overlay {
     ) : Overlay
 }
 
+/** 重命名撤销所需路径：撤销时把条目从新路径移回原路径。 */
+data class RenameUndo(val originalPath: String, val renamedPath: String)
+
 sealed interface UiEvent {
     data class Created(val name: String) : UiEvent
-    data class Renamed(val name: String) : UiEvent
+    data class Renamed(val name: String, val undo: RenameUndo? = null) : UiEvent
+    data class RenameUndone(val name: String) : UiEvent
+    data class RenameUndoFailed(val kind: ErrorKind) : UiEvent
     data class Deleted(val count: Int, val batchId: String? = null) : UiEvent
     data class DeletePartial(
         val succeeded: Int,
@@ -1190,7 +1195,8 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
         }
         viewModelScope.launch {
             try {
-                val renamed = container.fileSystem.rename(overlay.entry.path, check.cleanName)
+                val originalPath = PathUtils.normalize(overlay.entry.path)
+                val renamed = container.fileSystem.rename(originalPath, check.cleanName)
                 _state.update { s ->
                     if (s.overlay is Overlay.Rename) {
                         s.copy(overlay = null, selecting = false, selected = emptySet())
@@ -1198,7 +1204,15 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
                         s
                     }
                 }
-                _events.tryEmit(UiEvent.Renamed(renamed.name))
+                _events.tryEmit(
+                    UiEvent.Renamed(
+                        name = renamed.name,
+                        undo = RenameUndo(
+                            originalPath = originalPath,
+                            renamedPath = PathUtils.normalize(renamed.path),
+                        ),
+                    ),
+                )
                 afterMutation()
             } catch (e: FileOpException) {
                 _state.update { if (it.overlay is Overlay.Rename) it.copy(overlay = overlay.copy(issue = NameIssue.Failed(e.kind))) else it }
@@ -1278,6 +1292,28 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
                     firstError = result.failures.firstOrNull()?.kind,
                 ),
             )
+            afterMutation()
+        }
+    }
+
+    /** 撤销最近一次重命名：把改名为新名称的条目移回原路径，恢复原名与原位置。 */
+    fun undoRename(undo: RenameUndo) {
+        if (operationJob?.isActive == true) return
+        val originalPath = PathUtils.normalize(undo.originalPath)
+        val renamedPath = PathUtils.normalize(undo.renamedPath)
+        if (originalPath.isEmpty() || originalPath == renamedPath) return
+        if (PathUtils.nameOf(originalPath).isEmpty()) return
+        operationJob = viewModelScope.launch {
+            try {
+                container.fileSystem.moveTo(renamedPath, originalPath)
+            } catch (e: FileOpException) {
+                _events.tryEmit(UiEvent.RenameUndoFailed(e.kind))
+                return@launch
+            } catch (_: Exception) {
+                _events.tryEmit(UiEvent.RenameUndoFailed(ErrorKind.IO_ERROR))
+                return@launch
+            }
+            _events.tryEmit(UiEvent.RenameUndone(PathUtils.nameOf(originalPath)))
             afterMutation()
         }
     }

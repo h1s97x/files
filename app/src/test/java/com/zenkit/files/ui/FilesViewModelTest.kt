@@ -486,9 +486,89 @@ class FilesViewModelTest {
         h.vm.submitName("  c.txt  ")
         advanceUntilIdle()
         assertNull(h.vm.state.value.overlay)
-        assertEquals(UiEvent.Renamed("c.txt"), h.events.filterIsInstance<UiEvent.Renamed>().single())
+        val renamed = h.events.filterIsInstance<UiEvent.Renamed>().single()
+        assertEquals("c.txt", renamed.name)
+        assertEquals(RenameUndo("/storage/b.txt", "/storage/c.txt"), renamed.undo)
         assertTrue(h.fs.exists("/storage/c.txt"))
         assertFalse(h.fs.exists("/storage/b.txt"))
+    }
+
+    @Test
+    fun undoRenameRestoresOriginalNameAndRefreshesBrowser() = vmTest { h ->
+        advanceUntilIdle()
+        h.vm.openRoot()
+        advanceUntilIdle()
+        val entry = assertNotNull(h.fs.entry("/storage/b.txt"))
+        h.vm.requestRename(entry)
+        h.vm.submitName("renamed.txt")
+        awaitUntil { h.events.any { it is UiEvent.Renamed } }
+        val undo = assertNotNull(h.events.filterIsInstance<UiEvent.Renamed>().single().undo)
+        assertEquals(RenameUndo("/storage/b.txt", "/storage/renamed.txt"), undo)
+        assertTrue(h.fs.exists("/storage/renamed.txt"))
+
+        h.vm.undoRename(undo)
+        awaitUntil { h.events.any { it is UiEvent.RenameUndone } }
+        assertEquals(UiEvent.RenameUndone("b.txt"), h.events.filterIsInstance<UiEvent.RenameUndone>().single())
+        assertTrue(h.fs.exists("/storage/b.txt"))
+        assertFalse(h.fs.exists("/storage/renamed.txt"))
+        awaitUntil {
+            val names = h.vm.state.value.browser.entries.map { it.name }
+            "b.txt" in names && "renamed.txt" !in names
+        }
+    }
+
+    @Test
+    fun undoRenameRestoresRenamedFolder() = vmTest { h ->
+        advanceUntilIdle()
+        h.vm.openRoot()
+        advanceUntilIdle()
+        val folder = assertNotNull(h.fs.entry("/storage/docs"))
+        h.vm.requestRename(folder)
+        h.vm.submitName("papers")
+        awaitUntil { h.events.any { it is UiEvent.Renamed } }
+        val undo = assertNotNull(h.events.filterIsInstance<UiEvent.Renamed>().single().undo)
+        assertTrue(h.fs.exists("/storage/papers"))
+
+        h.vm.undoRename(undo)
+        awaitUntil { h.events.any { it is UiEvent.RenameUndone } }
+        val restored = assertNotNull(h.fs.entry("/storage/docs"))
+        assertTrue(restored.isDirectory)
+        assertFalse(h.fs.exists("/storage/papers"))
+    }
+
+    @Test
+    fun undoRenameReportsConflictAndMissingSource() = vmTest { h ->
+        advanceUntilIdle()
+        h.vm.openRoot()
+        advanceUntilIdle()
+        val entry = assertNotNull(h.fs.entry("/storage/b.txt"))
+        h.vm.requestRename(entry)
+        h.vm.submitName("c.txt")
+        awaitUntil { h.events.any { it is UiEvent.Renamed } }
+        val undo = assertNotNull(h.events.filterIsInstance<UiEvent.Renamed>().single().undo)
+
+        h.vm.undoRename(RenameUndo("/storage/b.txt", "/storage/b.txt"))
+        advanceUntilIdle()
+        assertTrue(h.events.none { it is UiEvent.RenameUndone || it is UiEvent.RenameUndoFailed })
+
+        h.fs.file("/storage/b.txt")
+        h.vm.undoRename(undo)
+        awaitUntil { h.events.count { it is UiEvent.RenameUndoFailed } == 1 }
+        assertEquals(
+            UiEvent.RenameUndoFailed(ErrorKind.ALREADY_EXISTS),
+            h.events.filterIsInstance<UiEvent.RenameUndoFailed>().single(),
+        )
+        assertTrue(h.fs.exists("/storage/c.txt"))
+        assertTrue(h.fs.exists("/storage/b.txt"))
+
+        h.fs.delete("/storage/c.txt")
+        h.vm.undoRename(undo)
+        awaitUntil { h.events.count { it is UiEvent.RenameUndoFailed } == 2 }
+        assertEquals(
+            UiEvent.RenameUndoFailed(ErrorKind.NOT_FOUND),
+            h.events.filterIsInstance<UiEvent.RenameUndoFailed>().last(),
+        )
+        assertFalse(h.fs.exists("/storage/c.txt"))
     }
 
     @Test

@@ -70,14 +70,19 @@ fun FilesApp(
         viewModel.events.collect { event ->
             val message = event.message(context)
             snackbarHostState.currentSnackbarData?.dismiss()
-            val undoBatchId = event.undoBatchId()
-            if (undoBatchId != null) {
+            val undoAction = event.undoAction()
+            if (undoAction != null) {
                 val result = snackbarHostState.showSnackbar(
                     message = message,
                     actionLabel = context.getString(R.string.event_undo),
                     duration = SnackbarDuration.Long,
                 )
-                if (result == SnackbarResult.ActionPerformed) viewModel.undoDelete(undoBatchId)
+                if (result == SnackbarResult.ActionPerformed) {
+                    when (undoAction) {
+                        is UndoAction.Delete -> viewModel.undoDelete(undoAction.batchId)
+                        is UndoAction.Rename -> viewModel.undoRename(undoAction.undo)
+                    }
+                }
             } else {
                 snackbarHostState.showSnackbar(message)
             }
@@ -259,15 +264,23 @@ fun FilesApp(
     }
 }
 
-private fun UiEvent.undoBatchId(): String? = when (this) {
-    is UiEvent.Deleted -> batchId
-    is UiEvent.DeletePartial -> batchId
+private sealed interface UndoAction {
+    data class Delete(val batchId: String) : UndoAction
+    data class Rename(val undo: RenameUndo) : UndoAction
+}
+
+private fun UiEvent.undoAction(): UndoAction? = when (this) {
+    is UiEvent.Deleted -> batchId?.let { UndoAction.Delete(it) }
+    is UiEvent.DeletePartial -> batchId?.let { UndoAction.Delete(it) }
+    is UiEvent.Renamed -> undo?.let { UndoAction.Rename(it) }
     else -> null
 }
 
 private fun UiEvent.message(context: Context): String = when (this) {
     is UiEvent.Created -> context.getString(R.string.event_created, name)
     is UiEvent.Renamed -> context.getString(R.string.event_renamed, name)
+    is UiEvent.RenameUndone -> context.getString(R.string.event_rename_undone, name)
+    is UiEvent.RenameUndoFailed -> context.getString(R.string.event_rename_undo_failed, context.getString(kind.labelRes()))
     is UiEvent.Deleted -> context.getString(R.string.event_deleted, count)
     is UiEvent.DeletePartial -> context.getString(
         R.string.event_delete_partial,
