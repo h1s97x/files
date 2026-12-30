@@ -627,4 +627,77 @@ class ArchiveFormatsTest {
         assertFalse(target.exists())
         assertFalse(File(dir, "out.zip.part").exists())
     }
+
+    @Test
+    fun extractsSingleEntryFromZipSevenZTarAndCompressedArchives() = withTempDir { dir ->
+        val payload = "single-entry-内容"
+        val zip = File(dir, "two.zip")
+        java.util.zip.ZipOutputStream(zip.outputStream()).use { out ->
+            out.putNextEntry(java.util.zip.ZipEntry("a.txt"))
+            out.write("first".toByteArray())
+            out.closeEntry()
+            out.putNextEntry(java.util.zip.ZipEntry("sub/b.txt"))
+            out.write(payload.toByteArray())
+            out.closeEntry()
+        }
+        val zipDest = File(dir, "zip-out/only.txt")
+        ZipArchive.extractEntry(zip.path, "sub/b.txt", zipDest.path)
+        assertEquals(payload, zipDest.readText())
+        assertFalse(File(dir, "zip-out/a.txt").exists())
+        assertFalse(File(dir, "zip-out/sub/b.txt").exists())
+        assertFailsWith<java.io.FileNotFoundException> {
+            ZipArchive.extractEntry(zip.path, "missing.txt", File(dir, "zip-out/miss.txt").path)
+        }
+        assertFalse(File(dir, "zip-out/miss.txt").exists())
+        assertFailsWith<IOException> {
+            ZipArchive.extractEntry(zip.path, "../evil.txt", File(dir, "zip-out/evil.txt").path)
+        }
+
+        val tar = File(dir, "bundle.tar")
+        ArchiveFixtures.tar(tar, listOf("a.txt" to "first", "sub/b.txt" to payload))
+        val tarDest = File(dir, "tar-out/b.txt")
+        ZipArchive.extractEntry(tar.path, "sub/b.txt", tarDest.path)
+        assertEquals(payload, tarDest.readText())
+        assertFalse(File(dir, "tar-out/a.txt").exists())
+
+        val seven = File(dir, "bundle.7z")
+        ArchiveFixtures.sevenZ(seven, listOf("a.txt" to "first", "sub/b.txt" to payload))
+        val sevenDest = File(dir, "seven-out/b.txt")
+        ZipArchive.extractEntry(seven.path, "sub/b.txt", sevenDest.path)
+        assertEquals(payload, sevenDest.readText())
+        assertFalse(File(dir, "seven-out/a.txt").exists())
+
+        val gz = File(dir, "note.txt.gz")
+        ArchiveFixtures.gzip(gz, payload)
+        val gzDest = File(dir, "gz-out/note.txt")
+        ZipArchive.extractEntry(gz.path, "note.txt", gzDest.path)
+        assertEquals(payload, gzDest.readText())
+        assertFailsWith<java.io.FileNotFoundException> {
+            ZipArchive.extractEntry(gz.path, "other.txt", File(dir, "gz-out/other.txt").path)
+        }
+    }
+
+    @Test
+    fun extractSingleEntryFromEncryptedZipRequiresPassword() = withTempDir { dir ->
+        val zip = File(dir, "aes.zip")
+        ArchiveFixtures.encryptedZip(
+            file = zip,
+            entryName = "secret/note.txt",
+            content = "aes-single",
+            password = "secret",
+            method = EncryptionMethod.AES,
+        )
+        val missing = assertFailsWith<ArchivePasswordException> {
+            ZipArchive.extractEntry(zip.path, "secret/note.txt", File(dir, "out1/note.txt").path)
+        }
+        assertFalse(missing.wrong)
+        val wrong = assertFailsWith<ArchivePasswordException> {
+            ZipArchive.extractEntry(zip.path, "secret/note.txt", File(dir, "out2/note.txt").path, password = "bad")
+        }
+        assertTrue(wrong.wrong)
+        assertFalse(File(dir, "out2/note.txt").exists())
+        val okDest = File(dir, "out3/note.txt")
+        ZipArchive.extractEntry(zip.path, "secret/note.txt", okDest.path, password = "secret")
+        assertEquals("aes-single", okDest.readText())
+    }
 }

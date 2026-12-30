@@ -234,6 +234,7 @@
     <string name="event_extracted">已解压 %1$d 个文件到「%2$s」</string>
     <string name="event_extracted_partial">已解压 %1$d 个文件到「%2$s」，跳过 %3$d 个不安全条目，%4$d 项失败</string>
     <string name="event_extract_failed">解压失败：%1$s</string>
+    <string name="event_extracted_entry">已解压「%1$s」到「%2$s」</string>
     <string name="event_compressed">已压缩 %1$d 个文件到「%2$s」</string>
     <string name="event_compress_failed">压缩失败：%1$s</string>
 
@@ -256,6 +257,7 @@
     <string name="archive_truncated">条目较多，仅显示前 %1$d 项</string>
     <string name="archive_unsafe">不安全路径，解压时跳过</string>
     <string name="archive_extract">开始解压</string>
+    <string name="archive_extract_entry">解压</string>
     <string name="archive_extracting">正在解压…</string>
     <string name="archive_format_zip">ZIP / ZIP64</string>
     <string name="archive_format_7z">7z</string>

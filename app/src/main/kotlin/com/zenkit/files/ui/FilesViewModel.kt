@@ -177,6 +177,7 @@ sealed interface UiEvent {
     data object NoHandler : UiEvent
     data object InstallPermissionRequired : UiEvent
     data class Extracted(val folderName: String, val summary: ExtractSummary, val folderPath: String = "") : UiEvent
+    data class ExtractedEntry(val name: String, val dir: String) : UiEvent
     data class ExtractFailed(val kind: ErrorKind) : UiEvent
     data object ExtractCancelled : UiEvent
     data class Compressed(val archivePath: String, val summary: CompressSummary) : UiEvent
@@ -738,6 +739,118 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
                 }
             } else {
                 _events.tryEmit(UiEvent.Extracted(folderName, summary, PathUtils.normalize(dest.absolutePath)))
+                afterMutation()
+            }
+        }
+    }
+
+    fun extractArchiveEntry(entryName: String) {
+        val overlay = _state.value.overlay as? Overlay.Archive ?: return
+        if (overlay.loading || overlay.listing == null || overlay.extracting) return
+        if (archiveJob?.isActive == true) return
+        val item = overlay.listing.entries.firstOrNull { it.name == entryName } ?: return
+        if (item.isDirectory || !item.isSafe) return
+        val entry = overlay.entry
+        val targetDir = overlay.destDir?.takeIf { it.isNotBlank() } ?: PathUtils.parent(entry.path)
+        val baseName = entryName.trimEnd('/').substringAfterLast('/').substringAfterLast('\\')
+        if (baseName.isBlank()) return
+        cancelOperation = false
+        archiveJob = viewModelScope.launch {
+            _state.update { s ->
+                val o = s.overlay
+                if (o is Overlay.Archive && o.entry.path == entry.path) {
+                    s.copy(
+                        overlay = o.copy(extracting = true),
+                        operation = OperationUiState(
+                            kind = OpKind.EXTRACT,
+                            itemIndex = 0,
+                            itemCount = 1,
+                            itemName = baseName,
+                            fraction = 0f,
+                        ),
+                    )
+                } else {
+                    s
+                }
+            }
+            val parent = targetDir?.let { File(it) }
+            if (!File(entry.path).exists() || parent == null || !parent.isDirectory) {
+                _state.update { s ->
+                    val o = s.overlay
+                    if (o is Overlay.Archive && o.entry.path == entry.path) {
+                        s.copy(operation = null, overlay = o.copy(extracting = false))
+                    } else {
+                        s.copy(operation = null)
+                    }
+                }
+                _events.tryEmit(UiEvent.ExtractFailed(ErrorKind.NOT_FOUND))
+                return@launch
+            }
+            val existing = parent.list()?.toList().orEmpty()
+            val targetName = PathUtils.uniqueName(baseName, isDirectory = false, existing = existing)
+            val dest = File(parent, targetName)
+            var failureKind: ErrorKind? = null
+            var passwordError: ArchivePasswordException? = null
+            var cancelled = false
+            val ok = try {
+                withContext(Dispatchers.IO) {
+                    ZipArchive.extractEntry(
+                        archivePath = entry.path,
+                        entryName = entryName,
+                        destFile = dest.absolutePath,
+                        password = overlay.password?.takeIf { it.isNotEmpty() },
+                        isCancelled = { cancelOperation },
+                    )
+                }
+                true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: ArchiveCancelException) {
+                cancelled = true
+                false
+            } catch (e: ArchivePasswordException) {
+                passwordError = e
+                false
+            } catch (e: Exception) {
+                failureKind = archiveErrorKind(e)
+                false
+            }
+            if (!ok) runCatching { dest.delete() }
+            if (passwordError != null) {
+                val error = passwordError
+                _state.update { s ->
+                    val o = s.overlay
+                    if (o is Overlay.Archive && o.entry.path == entry.path) {
+                        s.copy(
+                            operation = null,
+                            overlay = o.copy(
+                                extracting = false,
+                                passwordRequired = !error.wrong,
+                                passwordWrong = error.wrong,
+                            ),
+                        )
+                    } else {
+                        s.copy(operation = null)
+                    }
+                }
+                return@launch
+            }
+            _state.update { s ->
+                val o = s.overlay
+                if (o is Overlay.Archive && o.entry.path == entry.path) {
+                    s.copy(operation = null, overlay = o.copy(extracting = false))
+                } else {
+                    s.copy(operation = null)
+                }
+            }
+            if (!ok) {
+                if (cancelled) {
+                    _events.tryEmit(UiEvent.ExtractCancelled)
+                } else {
+                    _events.tryEmit(UiEvent.ExtractFailed(failureKind ?: ErrorKind.IO_ERROR))
+                }
+            } else {
+                _events.tryEmit(UiEvent.ExtractedEntry(targetName, PathUtils.normalize(parent.absolutePath)))
                 afterMutation()
             }
         }

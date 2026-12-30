@@ -276,6 +276,151 @@ object ZipArchive {
         }
     }
 
+    /**
+     * 从压缩包中只解压单个条目 [entryName] 到 [destFile]（父目录不存在时自动创建）。
+     * 条目不存在、是目录、名称不安全或条目类型不支持时抛出 [IOException]；
+     * 加密压缩包缺少密码或密码错误时抛出 [ArchivePasswordException]；取消时清理未完成产物并抛出 [ArchiveCancelException]。
+     */
+    fun extractEntry(
+        archivePath: String,
+        entryName: String,
+        destFile: String,
+        password: String? = null,
+        isCancelled: () -> Boolean = { false },
+    ) {
+        checkCancelled(isCancelled)
+        if (!isSafeEntryName(entryName)) throw IOException("不安全的条目路径：$entryName")
+        val source = ArchiveSource.of(File(archivePath))
+        val effectivePassword = password?.takeIf { it.isNotEmpty() }
+        val target = File(destFile)
+        when (val format = formatOf(source)) {
+            ArchiveFormat.ZIP -> extractZipEntry(source, entryName, target, effectivePassword, isCancelled)
+            ArchiveFormat.SEVEN_Z -> extractSevenZEntry(source, entryName, target, effectivePassword, isCancelled)
+            ArchiveFormat.TAR, ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_XZ ->
+                extractTarEntry(source, entryName, target, format, isCancelled)
+            ArchiveFormat.GZIP, ArchiveFormat.BZIP2, ArchiveFormat.XZ ->
+                extractCompressedEntry(source, entryName, target, format, isCancelled)
+        }
+    }
+
+    private fun extractZipEntry(
+        source: ArchiveSource,
+        entryName: String,
+        target: File,
+        password: String?,
+        isCancelled: () -> Boolean,
+    ) {
+        val zip = openZip(source.file, password)
+        zip.use {
+            val header = zip.fileHeaders.firstOrNull { it.fileName == entryName || it.fileName == "$entryName/" }
+                ?: throw FileNotFoundException("条目不存在：$entryName")
+            if (header.isDirectory) throw IOException("条目是目录：$entryName")
+            writeEntry(target, isCancelled) { output ->
+                val buffer = ByteArray(BUFFER_SIZE)
+                try {
+                    zip.getInputStream(header).use { input ->
+                        copyStream(input, output, buffer, isCancelled)
+                    }
+                } catch (e: ZipException) {
+                    if (isZipPasswordError(e)) {
+                        throw ArchivePasswordException(wrong = true, cause = e)
+                    }
+                    throw IOException("解压条目失败：$entryName", e)
+                }
+            }
+        }
+    }
+
+    private fun extractSevenZEntry(
+        source: ArchiveSource,
+        entryName: String,
+        target: File,
+        password: String?,
+        isCancelled: () -> Boolean,
+    ) {
+        val seven = openSevenZ(source, password)
+        seven.use { archive ->
+            val entry = archive.entries.firstOrNull { it.name == entryName }
+                ?: throw FileNotFoundException("条目不存在：$entryName")
+            if (entry.isAntiItem || entry.isDirectory) throw IOException("无法解压的条目：$entryName")
+            writeEntry(target, isCancelled) { output ->
+                val buffer = ByteArray(BUFFER_SIZE)
+                try {
+                    if (entry.hasStream()) {
+                        archive.getInputStream(entry).use { input ->
+                            copyStream(input, output, buffer, isCancelled)
+                        }
+                    }
+                } catch (e: PasswordRequiredException) {
+                    throw ArchivePasswordException(wrong = !password.isNullOrEmpty(), cause = e)
+                } catch (e: CorruptedInputException) {
+                    if (!password.isNullOrEmpty()) {
+                        throw ArchivePasswordException(wrong = true, cause = e)
+                    }
+                    throw IOException("解压条目失败：$entryName", e)
+                }
+            }
+        }
+    }
+
+    private fun extractTarEntry(
+        source: ArchiveSource,
+        entryName: String,
+        target: File,
+        format: ArchiveFormat,
+        isCancelled: () -> Boolean,
+    ) {
+        openTarStream(source, format).use { tar ->
+            var matched: TarArchiveEntry? = null
+            while (true) {
+                checkCancelled(isCancelled)
+                val entry = tar.nextEntry ?: break
+                if (entry.name == entryName || entry.name == "$entryName/") {
+                    matched = entry
+                    break
+                }
+            }
+            val entry = matched ?: throw FileNotFoundException("条目不存在：$entryName")
+            if (isUnsafeTarLink(entry)) throw IOException("不支持的条目类型：$entryName")
+            if (entry.isDirectory) throw IOException("条目是目录：$entryName")
+            writeEntry(target, isCancelled) { output ->
+                copyStream(tar, output, ByteArray(BUFFER_SIZE), isCancelled)
+            }
+        }
+    }
+
+    private fun extractCompressedEntry(
+        source: ArchiveSource,
+        entryName: String,
+        target: File,
+        format: ArchiveFormat,
+        isCancelled: () -> Boolean,
+    ) {
+        val name = compressedEntryName(source.logicalName, compressedSuffix(format))
+        if (name != entryName) throw FileNotFoundException("条目不存在：$entryName")
+        openCompressedStream(source, format).use { input ->
+            writeEntry(target, isCancelled) { output ->
+                copyStream(input, output, ByteArray(BUFFER_SIZE), isCancelled)
+            }
+        }
+    }
+
+    private fun writeEntry(
+        target: File,
+        isCancelled: () -> Boolean,
+        copy: (FileOutputStream) -> Unit,
+    ) {
+        checkCancelled(isCancelled)
+        val parent = target.parentFile
+        if (parent != null && !parent.exists() && !parent.mkdirs()) throw IOException("mkdir failed")
+        try {
+            FileOutputStream(target).use { output -> copy(output) }
+        } catch (e: Throwable) {
+            runCatching { target.delete() }
+            throw e
+        }
+    }
+
     private fun extractZip(
         source: ArchiveSource,
         destDir: String,

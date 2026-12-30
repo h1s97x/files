@@ -269,6 +269,7 @@ fun FilesApp(
         is Overlay.Archive -> ArchiveDialog(
             overlay = overlay,
             onExtract = viewModel::extractArchive,
+            onExtractEntry = viewModel::extractArchiveEntry,
             onPickDir = viewModel::openArchiveDestPicker,
             onPasswordChange = viewModel::updateArchivePassword,
             onUnlock = viewModel::unlockArchive,
@@ -378,6 +379,7 @@ private fun UiEvent.message(context: Context): String = when (this) {
     }
     is UiEvent.ExtractFailed -> context.getString(R.string.event_extract_failed, context.getString(kind.labelRes()))
     UiEvent.ExtractCancelled -> context.getString(R.string.event_extract_cancelled)
+    is UiEvent.ExtractedEntry -> context.getString(R.string.event_extracted_entry, name, dir)
     is UiEvent.Compressed -> context.getString(
         R.string.event_compressed,
         summary.files,

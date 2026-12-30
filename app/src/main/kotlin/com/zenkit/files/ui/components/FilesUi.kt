@@ -22,6 +22,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -1538,6 +1539,7 @@ fun ClearTrashDialog(
 fun ArchiveDialog(
     overlay: Overlay.Archive,
     onExtract: () -> Unit,
+    onExtractEntry: (String) -> Unit,
     onPickDir: () -> Unit,
     onPasswordChange: (String) -> Unit,
     onUnlock: () -> Unit,
@@ -1678,6 +1680,18 @@ fun ArchiveDialog(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                }
+                                if (item.isSafe && !item.isDirectory && !overlay.extracting) {
+                                    TextButton(
+                                        onClick = { onExtractEntry(item.name) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.archive_extract_entry),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = palette.accent,
+                                        )
+                                    }
                                 }
                             }
                         }

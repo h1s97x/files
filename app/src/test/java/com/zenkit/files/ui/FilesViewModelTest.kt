@@ -1785,4 +1785,44 @@ class FilesViewModelTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun extractArchiveEntryExtractsOnlySingleEntryWithUniqueName() = vmTest { h ->
+        advanceUntilIdle()
+        val dir = java.nio.file.Files.createTempDirectory("zenkit-extract-entry").toFile()
+        try {
+            val zip = java.io.File(dir, "bundle.zip")
+            java.util.zip.ZipOutputStream(zip.outputStream()).use { out ->
+                out.putNextEntry(java.util.zip.ZipEntry("a.txt"))
+                out.write("first".toByteArray())
+                out.closeEntry()
+                out.putNextEntry(java.util.zip.ZipEntry("b.txt"))
+                out.write("second".toByteArray())
+                out.closeEntry()
+            }
+            java.io.File(dir, "a.txt").writeText("existing")
+            h.vm.openArchive(FileEntry(zip.absolutePath, zip.name, isDirectory = false))
+            awaitUntil {
+                val overlay = h.vm.state.value.overlay
+                overlay is Overlay.Archive && !overlay.loading && overlay.listing != null
+            }
+            h.vm.extractArchiveEntry("a.txt")
+            awaitUntil { h.events.any { it is UiEvent.ExtractedEntry } }
+            val event = h.events.filterIsInstance<UiEvent.ExtractedEntry>().single()
+            assertEquals("a (1).txt", event.name)
+            assertEquals("first", java.io.File(dir, "a (1).txt").readText())
+            assertEquals("existing", java.io.File(dir, "a.txt").readText())
+            assertFalse(java.io.File(dir, "b.txt").exists())
+            val overlay = assertIs<Overlay.Archive>(h.vm.state.value.overlay)
+            assertFalse(overlay.extracting)
+            assertNull(h.vm.state.value.operation)
+
+            // 不存在的条目被忽略，不产生事件也不改变弹窗
+            h.vm.extractArchiveEntry("missing.txt")
+            advanceUntilIdle()
+            assertEquals(1, h.events.count { it is UiEvent.ExtractedEntry })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
