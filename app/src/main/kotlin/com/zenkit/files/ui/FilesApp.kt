@@ -303,6 +303,8 @@ fun FilesApp(
         is Overlay.Preview -> PreviewDialog(
             overlay = overlay,
             onOpenExternal = viewModel::openPreviewExternally,
+            onPrevious = viewModel::previewPrevious,
+            onNext = viewModel::previewNext,
             onDismiss = viewModel::dismissOverlay,
         )
 

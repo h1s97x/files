@@ -1,5 +1,7 @@
 package com.zenkit.files.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.Matrix
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -63,6 +65,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -76,6 +79,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -121,6 +125,7 @@ import com.zenkit.files.domain.HomeCategory
 import com.zenkit.files.domain.NameError
 import com.zenkit.files.domain.PathUtils
 import com.zenkit.files.domain.PreviewError
+import com.zenkit.files.domain.PreviewKind
 import com.zenkit.files.domain.PreviewSupport
 import com.zenkit.files.domain.SortField
 import com.zenkit.files.domain.SortOrder
@@ -2136,11 +2141,14 @@ fun DirectoryPickerDialog(
 fun PreviewDialog(
     overlay: Overlay.Preview,
     onOpenExternal: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val palette = LocalFilesPalette.current
     val entry = overlay.entry
     val content = overlay.content
+    var rotation by remember(entry.path) { mutableIntStateOf(0) }
     val subtitle = when {
         overlay.loading -> stringResource(R.string.preview_loading_short)
         overlay.error != null -> stringResource(overlay.error.labelRes())
@@ -2202,6 +2210,17 @@ fun PreviewDialog(
                         }
                     }
                     Spacer(Modifier.width(8.dp))
+                    if (content is PreviewContent.Image) {
+                        TextButton(
+                            onClick = { rotation = PreviewSupport.nextRotation(rotation) },
+                            colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.preview_rotate),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
                     TextButton(
                         onClick = onOpenExternal,
                         colors = ButtonDefaults.textButtonColors(contentColor = palette.accentText),
@@ -2210,6 +2229,39 @@ fun PreviewDialog(
                             text = stringResource(R.string.preview_open_external),
                             fontWeight = FontWeight.SemiBold,
                         )
+                    }
+                }
+                if (overlay.kind == PreviewKind.IMAGE && overlay.siblings.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        TextButton(onClick = onPrevious, enabled = !overlay.loading) {
+                            Text(
+                                text = stringResource(R.string.preview_previous),
+                                color = if (overlay.loading) palette.muted else palette.accentText,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        Text(
+                            text = stringResource(
+                                R.string.preview_image_index,
+                                overlay.index + 1,
+                                overlay.siblings.size,
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.muted,
+                        )
+                        TextButton(onClick = onNext, enabled = !overlay.loading) {
+                            Text(
+                                text = stringResource(R.string.preview_next),
+                                color = if (overlay.loading) palette.muted else palette.accentText,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
                     }
                 }
                 Box(
@@ -2244,7 +2296,7 @@ fun PreviewDialog(
 
                         content is PreviewContent.Text -> PreviewTextBody(content)
 
-                        content is PreviewContent.Image -> PreviewImageBody(content, entry.name)
+                        content is PreviewContent.Image -> PreviewImageBody(content, entry.name, rotation)
 
                         else -> EmptyState(
                             title = stringResource(R.string.preview_error_decode_failed),
@@ -2302,7 +2354,7 @@ private fun PreviewTextBody(content: PreviewContent.Text) {
 }
 
 @Composable
-private fun PreviewImageBody(content: PreviewContent.Image, name: String) {
+private fun PreviewImageBody(content: PreviewContent.Image, name: String, rotation: Int) {
     val palette = LocalFilesPalette.current
     val bitmap = content.bitmap
     if (bitmap == null) {
@@ -2313,9 +2365,18 @@ private fun PreviewImageBody(content: PreviewContent.Image, name: String) {
         )
         return
     }
-    val image = remember(bitmap) { bitmap.asImageBitmap() }
-    var scale by remember(bitmap) { mutableFloatStateOf(1f) }
-    var offset by remember(bitmap) { mutableStateOf(Offset.Zero) }
+    val image = remember(bitmap, rotation) {
+        val base = bitmap.asImageBitmap()
+        if (rotation == 0) {
+            base
+        } else {
+            val source = base.asAndroidBitmap()
+            val matrix = Matrix().apply { postRotate(rotation * 90f) }
+            Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true).asImageBitmap()
+        }
+    }
+    var scale by remember(bitmap, rotation) { mutableFloatStateOf(1f) }
+    var offset by remember(bitmap, rotation) { mutableStateOf(Offset.Zero) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
 
     fun clampOffset(candidate: Offset, currentScale: Float): Offset {

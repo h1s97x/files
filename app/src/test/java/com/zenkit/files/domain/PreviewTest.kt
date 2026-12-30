@@ -134,4 +134,12 @@ class PreviewTest {
         assertEquals("UTF-8", preview.encoding)
         assertTrue(preview.truncated)
     }
+
+    @Test
+    fun nextRotationCyclesQuarterTurns() {
+        assertEquals(1, PreviewSupport.nextRotation(0))
+        assertEquals(2, PreviewSupport.nextRotation(1))
+        assertEquals(3, PreviewSupport.nextRotation(2))
+        assertEquals(0, PreviewSupport.nextRotation(3))
+    }
 }

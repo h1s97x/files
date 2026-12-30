@@ -295,6 +295,10 @@
     <string name="preview_loading">正在加载预览…</string>
     <string name="preview_loading_short">加载中…</string>
     <string name="preview_open_external">其他应用打开</string>
+    <string name="preview_rotate">旋转</string>
+    <string name="preview_previous">上一张</string>
+    <string name="preview_next">下一张</string>
+    <string name="preview_image_index">%1$d / %2$d</string>
     <string name="preview_error_desc">可以尝试用其他应用打开此文件。</string>
     <string name="preview_error_too_large">文件过大，暂不支持预览</string>
     <string name="preview_error_unsupported">暂不支持预览此类型文件</string>

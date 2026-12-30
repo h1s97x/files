@@ -135,6 +135,8 @@ sealed interface Overlay {
         val content: PreviewContent? = null,
         val loading: Boolean = true,
         val error: PreviewError? = null,
+        val siblings: List<FileEntry> = emptyList(),
+        val index: Int = 0,
     ) : Overlay
 }
 
@@ -488,9 +490,35 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
             openWith(entry)
             return
         }
+        val siblings = if (kind == PreviewKind.IMAGE) {
+            val visible = currentVisibleEntries().filter {
+                !it.isDirectory && PreviewSupport.kindOf(it.name) == PreviewKind.IMAGE
+            }
+            if (visible.any { it.path == entry.path }) visible else listOf(entry)
+        } else {
+            emptyList()
+        }
+        val index = siblings.indexOfFirst { it.path == entry.path }.coerceAtLeast(0)
+        loadPreview(entry, kind, siblings, index)
+    }
+
+    private fun loadPreview(
+        entry: FileEntry,
+        kind: PreviewKind,
+        siblings: List<FileEntry>,
+        index: Int,
+    ) {
         previewJob?.cancel()
         _state.update {
-            it.copy(overlay = Overlay.Preview(entry = entry, kind = kind, loading = true))
+            it.copy(
+                overlay = Overlay.Preview(
+                    entry = entry,
+                    kind = kind,
+                    loading = true,
+                    siblings = siblings,
+                    index = index,
+                ),
+            )
         }
         previewJob = viewModelScope.launch {
             val result = try {
@@ -518,6 +546,20 @@ class FilesViewModel(private val container: AppDependencies) : ViewModel() {
             if (result is PreviewLoadResult.Loaded) recordRecent(entry)
         }
     }
+
+    /** 图片预览切换到同目录相邻图片，[delta] 为 -1（上一张）或 1（下一张），首尾循环。 */
+    fun previewAdjacent(delta: Int) {
+        val overlay = _state.value.overlay as? Overlay.Preview ?: return
+        if (overlay.siblings.size <= 1) return
+        val size = overlay.siblings.size
+        val nextIndex = ((overlay.index + delta) % size + size) % size
+        val next = overlay.siblings[nextIndex]
+        loadPreview(next, PreviewSupport.kindOf(next.name) ?: overlay.kind, overlay.siblings, nextIndex)
+    }
+
+    fun previewPrevious() = previewAdjacent(-1)
+
+    fun previewNext() = previewAdjacent(1)
 
     /** 预览弹窗内的「用其他应用打开」：关闭预览后交给系统应用处理。 */
     fun openPreviewExternally() {

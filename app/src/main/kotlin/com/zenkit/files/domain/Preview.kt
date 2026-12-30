@@ -61,6 +61,9 @@ object PreviewSupport {
 
     fun isPreviewable(name: String): Boolean = kindOf(name) != null
 
+    /** 图片预览旋转角度按 90° 递增循环：0 → 1 → 2 → 3 → 0。 */
+    fun nextRotation(current: Int): Int = (current + 1) and 3
+
     /** 计算 BitmapFactory 的 2 的幂降采样倍数，使解码后的宽高不超过 [maxDimension]。 */
     fun calculateSampleSize(
         width: Int,

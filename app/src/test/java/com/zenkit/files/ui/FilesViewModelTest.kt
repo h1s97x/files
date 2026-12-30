@@ -1825,4 +1825,74 @@ class FilesViewModelTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun previewImageNavigatesSiblingsWithWrapAround() = vmTest { h ->
+        advanceUntilIdle()
+        h.fs.file("/storage/a.jpg")
+        h.fs.file("/storage/b.jpg")
+        h.fs.file("/storage/c.png")
+        h.fs.file("/storage/note.txt")
+        h.vm.openRoot()
+        advanceUntilIdle()
+        h.deps.previewLoader.handler = { entry ->
+            if (entry.name.endsWith(".jpg") || entry.name.endsWith(".png")) {
+                PreviewLoadResult.Loaded(PreviewContent.Image(bitmap = null, width = 10, height = 20))
+            } else {
+                PreviewLoadResult.Loaded(PreviewContent.Text("hi", "UTF-8", false))
+            }
+        }
+        h.vm.openEntry(assertNotNull(h.fs.entry("/storage/a.jpg")))
+        awaitUntil {
+            val overlay = h.vm.state.value.overlay
+            overlay is Overlay.Preview && !overlay.loading && overlay.content != null
+        }
+        var overlay = assertIs<Overlay.Preview>(h.vm.state.value.overlay)
+        assertEquals(PreviewKind.IMAGE, overlay.kind)
+        assertEquals(listOf("a.jpg", "b.jpg", "c.png"), overlay.siblings.map { it.name })
+        assertEquals(0, overlay.index)
+
+        h.vm.previewNext()
+        awaitUntil {
+            val o = h.vm.state.value.overlay
+            o is Overlay.Preview && !o.loading && o.entry.name == "b.jpg"
+        }
+        overlay = assertIs<Overlay.Preview>(h.vm.state.value.overlay)
+        assertEquals(1, overlay.index)
+        assertEquals(listOf("a.jpg", "b.jpg", "c.png"), overlay.siblings.map { it.name })
+
+        h.vm.previewPrevious()
+        awaitUntil {
+            val o = h.vm.state.value.overlay
+            o is Overlay.Preview && !o.loading && o.entry.name == "a.jpg"
+        }
+        overlay = assertIs<Overlay.Preview>(h.vm.state.value.overlay)
+        assertEquals(0, overlay.index)
+        h.vm.previewPrevious()
+        awaitUntil {
+            val o = h.vm.state.value.overlay
+            o is Overlay.Preview && !o.loading && o.entry.name == "c.png"
+        }
+        overlay = assertIs<Overlay.Preview>(h.vm.state.value.overlay)
+        assertEquals(2, overlay.index)
+        assertEquals(
+            listOf("/storage/a.jpg", "/storage/b.jpg", "/storage/a.jpg", "/storage/c.png"),
+            h.deps.previewLoader.requests.map { it.path },
+        )
+
+        h.vm.openPreview(assertNotNull(h.fs.entry("/storage/note.txt")))
+        awaitUntil {
+            val o = h.vm.state.value.overlay
+            o is Overlay.Preview && !o.loading && o.entry.name == "note.txt"
+        }
+        val textOverlay = assertIs<Overlay.Preview>(h.vm.state.value.overlay)
+        assertTrue(textOverlay.siblings.isEmpty())
+        val requestsBefore = h.deps.previewLoader.requests.size
+        h.vm.previewNext()
+        advanceUntilIdle()
+        assertEquals(requestsBefore, h.deps.previewLoader.requests.size)
+
+        h.vm.dismissOverlay()
+        assertNull(h.vm.state.value.overlay)
+    }
 }
