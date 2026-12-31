@@ -41,3 +41,15 @@ dependencies {
     testImplementation(kotlin("test-junit"))
     testImplementation(libs.kotlinx.coroutines.test)
 }
+
+kover {
+    reports {
+        variant("debug") {
+            verify {
+                rule("line-coverage") {
+                    minBound(30)
+                }
+            }
+        }
+    }
+}
