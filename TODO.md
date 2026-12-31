@@ -3,6 +3,12 @@
 > 当前版本：**0.0.5**（versionCode 5）；单测 200 个全部通过（19 个测试类）；debug APK 12,843,683 字节（`app/build/outputs/apk/debug/app-debug.apk`）。
 > 最近一次更新：2026-12-31。
 
+## 已完成（工程化 · CI 与覆盖率门禁）
+
+- [x] CI 流水线：`.cnb.yml` 在 `main` 推送（`build-and-test`）与 PR（`pr-build-and-test`）均运行 `:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:ktlintCheck`、`:app:koverXmlReportDebug`（JaCoCo 兼容 XML）与 `:app:koverVerifyDebug`；PR 流水线不执行 GitHub 同步。
+- [x] 覆盖率门槛：`app/build.gradle.kts` 配置 Kover debug 变体 `rule("line-coverage") { minBound(30) }`；当前基线行 35.44%（3076 / 8680）、分支 37.09%、指令 31.03%、方法 47.89%、类 74.90%（19 个测试类 200 项单测）；已本地验证门槛触发失败与通过两种情况。
+- [x] 文档同步：README 增加 CI / 覆盖率徽标与「测试、CI 与覆盖率」说明；CHANGELOG 记录到 Unreleased；`docs/ENGINEERING.md` 更新流水线、覆盖率门槛与最新基线；本次不改业务代码、不新增依赖、版本号保持 0.0.5。
+
 ## 已完成（0.0.5 本轮）
 
 - [x] 压缩包单条目解压：`ZipArchive.extractEntry` 覆盖 ZIP / 7z / TAR / gz·bz2·xz，校验条目路径安全、目录与加密密码（区分未输入 / 错误），失败或取消删除目标文件；压缩包弹窗每个文件条目新增「解压」按钮，仅解压所选条目到目标目录（默认压缩包所在目录，重名自动生成唯一名称，弹窗保持打开并提示位置）；新增 2 个 `ArchiveFormatsTest` 与 1 个 ViewModel 用例。

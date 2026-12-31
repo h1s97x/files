@@ -1,5 +1,8 @@
 # 文件管理
 
+[![CI](https://img.shields.io/badge/CI-CNB%20build--and--test-2ea44f)](https://cnb.cool/h1s97x/apps/files)
+[![Coverage](https://img.shields.io/badge/coverage-35.44%25%20(line)-yellowgreen)](docs/ENGINEERING.md#覆盖率kover)
+
 ## 应用简介
 
 本地运行的 Android 文件管理应用，简体中文界面，不联网、无账号、无云同步、无广告、无统计。直接访问共享存储，提供浏览、分类、搜索与常用文件操作。
@@ -42,6 +45,13 @@
 ```
 
 调试包输出在 `app/build/outputs/apk/debug/app-debug.apk`，版本号由 `gradle.properties` 的 `VERSION_NAME` / `VERSION_CODE` 管理。
+
+## 测试、CI 与覆盖率
+
+- CI：CNB 流水线 `.cnb.yml` 在推送 `main` 与 PR 时运行 `:app:testDebugUnitTest`、`:app:ktlintCheck`、`:app:assembleDebug`、`:app:koverXmlReportDebug`（生成 JaCoCo 兼容 XML 覆盖率报告）与 `:app:koverVerifyDebug`（校验行覆盖率门槛 30%）；推送 `main` 通过后再同步到 GitHub 镜像仓库。
+- 本地复现：`./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck :app:koverXmlReportDebug :app:koverVerifyDebug`（离线环境加 `--offline`）。
+- 当前基线（0.0.5，19 个测试类 200 项单测）：行覆盖率 35.44%（3076 / 8680），分支 37.09%，指令 31.03%，方法 47.89%，类 74.90%；行覆盖率低于 30% 时 `koverVerifyDebug` 会使构建失败。
+- 覆盖率报告位于 `app/build/reports/kover/reportDebug.xml` 与 `htmlDebug/index.html`（生成 HTML 需执行 `:app:koverHtmlReportDebug`）；详细基线见 `docs/ENGINEERING.md`。
 
 ## 权限与隐私
 

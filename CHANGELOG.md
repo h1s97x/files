@@ -6,6 +6,10 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Added
+
+- CI 与覆盖率门槛：`.cnb.yml` 在 `main` 推送与 PR 均运行 `:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:ktlintCheck`、`:app:koverXmlReportDebug`（JaCoCo 兼容 XML）与 `:app:koverVerifyDebug`；`app/build.gradle.kts` 启用 Kover debug 变体行覆盖率门槛 `minBound(30)`（当前基线 35.44%）；README 增加 CI / 覆盖率徽标与说明，`docs/ENGINEERING.md` 与 `TODO.md` 同步流水线与基线；本次仅工程化与文档调整，未改业务代码、未新增依赖、版本号保持 0.0.5。
+
 ## [0.0.5] - 2026-12-31
 
 ### Added

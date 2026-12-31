@@ -1,20 +1,21 @@
 # 工程化基线（ZenKit Files）
 
-更新于 2026-12-31。记录本仓 CI、测试、覆盖率与静态检查的现状。
+更新于 2027-01-01。记录本仓 CI、测试、覆盖率与静态检查的现状。
 
 构建环境：Gradle `9.8.2`、AGP `9.4.1`、Kotlin `2.4.21`、JVM `17`。
 
 ## CI（CNB）
 
-`.cnb.yml` 在 `main.push` 下包含 `build-and-test` 与 `sync-to-github` 两条流水线。
+`.cnb.yml` 在 `main.push` 下包含 `build-and-test` 与 `sync-to-github` 两条流水线，在 `main.pull_request` 下包含 `pr-build-and-test`（不执行 GitHub 同步）。
 
 - 构建环境：`ci/android.Dockerfile`（`eclipse-temurin:17-jdk-jammy` + Android cmdline-tools + `platforms;android-36`、`build-tools;36.0.0`、`platform-tools`），由 CNB 的 `docker.build` 构建并缓存。
 - 公共库：通过 JitPack 坐标 `com.github.h1s97x:common:v0.1.0` 解析（首次需要联网），`settings.gradle.kts` 将 JitPack 仓库放在首位，避免其他镜像源抢先解析 `com.github.h1s97x` 坐标；本地如需源码联调，仍可通过 `-PzenkitCommonPath=<zenkit-common 目录>` 走 composite build。
-- 命令：
+- 命令（push 与 PR 流水线一致）：
 
   ```bash
   chmod +x ./gradlew
   ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck \
+    :app:koverXmlReportDebug :app:koverVerifyDebug \
     --no-daemon --console=plain
   ```
 
@@ -31,24 +32,25 @@
 
 - 已接入 Kover Gradle 插件 `0.9.11`（`org.jetbrains.kotlinx.kover`）：版本写在 `gradle/libs.versions.toml`，根 `build.gradle.kts` 声明 `apply false`，`app/build.gradle.kts` 应用插件。
 - 首次解析需要联网，之后可复用 Gradle 缓存；已验证与当前 Gradle `9.8.2` / Kotlin `2.4.21` / AGP `9.4.1` 兼容。
-- 生成报告：
+- 生成报告与门槛校验：
 
   ```bash
-  ./gradlew :app:koverHtmlReportDebug :app:koverXmlReportDebug
+  ./gradlew :app:koverHtmlReportDebug :app:koverXmlReportDebug :app:koverVerifyDebug
   ```
 
-  报告位置：`app/build/reports/kover/htmlDebug/index.html`、`app/build/reports/kover/reportDebug.xml`。报告任务会自动触发该构建变体的单元测试。
-- 基线（2026-12-30，`:app` debug 变体，126 项 JVM 单元测试时测量；新增预览 / 重命名撤销 / 回收站重命名 / ZIP 压缩解压 / 存储分析 / 归档升级 / TAR 与压缩流 / 加密创建 / EXIF / 分卷归档 / 取消操作用例后未重测覆盖率）：
+  报告位置：`app/build/reports/kover/htmlDebug/index.html`、`app/build/reports/kover/reportDebug.xml`（JaCoCo 兼容格式）。报告与校验任务会自动触发该构建变体的单元测试。
+- 覆盖率门槛：`app/build.gradle.kts` 的 `kover { reports { variant("debug") { verify { rule("line-coverage") { minBound(30) } } } } }`，要求 debug 变体行覆盖率不低于 30%，低于门槛时 `:app:koverVerifyDebug` 失败；已本地验证（临时将门槛调至 99 时任务报 `Rule 'line-coverage' violated` 并失败，30 时通过），CI 的 push 与 PR 流水线均执行该任务。
+- 基线（2026-12-31，0.0.5，`:app` debug 变体，19 个测试类 200 项 JVM 单元测试）：
 
   | 指标 | 已覆盖 / 总数 | 覆盖率 |
   | --- | --- | --- |
-| 行（LINE） | 1580 / 5509 | 28.68% |
-| 指令（INSTRUCTION） | 13791 / 52539 | 26.25% |
-| 分支（BRANCH） | 730 / 2259 | 32.32% |
-| 方法（METHOD） | 305 / 713 | 42.78% |
-| 类（CLASS） | 129 / 176 | 73.30% |
+| 行（LINE） | 3076 / 8680 | 35.44% |
+| 指令（INSTRUCTION） | 25216 / 81252 | 31.03% |
+| 分支（BRANCH） | 1523 / 4106 | 37.09% |
+| 方法（METHOD） | 499 / 1042 | 47.89% |
+| 类（CLASS） | 194 / 259 | 74.90% |
 
-- 说明：当前只统计本地 JVM 单元测试（不含 `androidTest` / 真机插桩测试），统计范围包含 Compose UI、Room/KSP 生成代码与 `BuildConfig` 等；本基线用于后续趋势对比，暂未配置 `koverVerify` 门禁阈值。
+- 说明：当前只统计本地 JVM 单元测试（不含 `androidTest` / 真机插桩测试），统计范围包含 Compose UI、Room/KSP 生成代码与 `BuildConfig` 等；门槛按本仓当前基线设为行覆盖率 ≥ 30%，随测试增长可逐步上调。
 
 ## 静态检查（ktlint）
 
